@@ -22,6 +22,9 @@ class PairingDiscovery(context: Context) {
     private val _discovered = MutableStateFlow<DiscoveredPairing?>(null)
     val discovered: StateFlow<DiscoveredPairing?> = _discovered.asStateFlow()
     private var discovering = false
+    /** Nama layanan yang sedang ditampilkan di _discovered — dipakai untuk
+     *  membedakan "layanan ini hilang" dari "layanan lain masih ada". */
+    private var discoveredServiceName: String? = null
 
     private val resolveListener = object : NsdManager.ResolveListener {
         override fun onResolveFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
@@ -33,6 +36,7 @@ class PairingDiscovery(context: Context) {
             val port = serviceInfo.port
             if (host != null && port > 0) {
                 _discovered.value = DiscoveredPairing(host, port)
+                discoveredServiceName = serviceInfo.serviceName
                 DrxLogger.d("Pairing", "Layanan pairing ditemukan: $host:$port")
             }
         }
@@ -51,7 +55,12 @@ class PairingDiscovery(context: Context) {
         }
 
         override fun onServiceLost(serviceInfo: NsdServiceInfo) {
-            _discovered.value = null
+            // Hanya hapus kalau layanan yang hilang adalah yang sedang
+            // ditampilkan — layanan lain yang masih ter-resolve tetap berlaku.
+            if (serviceInfo.serviceName == discoveredServiceName) {
+                _discovered.value = null
+                discoveredServiceName = null
+            }
         }
 
         override fun onDiscoveryStopped(serviceType: String) {

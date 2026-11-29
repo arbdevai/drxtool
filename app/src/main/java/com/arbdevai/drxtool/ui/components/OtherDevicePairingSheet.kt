@@ -42,12 +42,7 @@ import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,21 +53,46 @@ import androidx.compose.ui.unit.dp
 import com.arbdevai.drxtool.ui.theme.Volt
 import kotlinx.coroutines.launch
 
+/** Validasi host target: kalau terlihat seperti IP (hanya digit + titik),
+ *  harus IPv4 lengkap 4 oktet yang valid; kalau tidak, harus hostname tanpa
+ *  spasi. "192.168.1." atau "192.168.1" tidak valid — dulu tombol Pair aktif
+ *  dan pairing gagal tanpa penjelasan. */
+internal fun isValidTargetHost(host: String): Boolean {
+    val h = host.trim()
+    if (h.isEmpty()) return false
+    if (h.all { it.isDigit() || it == '.' }) {
+        val parts = h.split('.')
+        if (parts.size != 4) return false
+        return parts.all { part ->
+            part.isNotEmpty() && part.length <= 3 &&
+                part.toIntOrNull()?.let { it in 0..255 } == true
+        }
+    }
+    return h.all { it.isLetterOrDigit() || it == '.' || it == '-' } && h.any { it.isLetter() }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun OtherDevicePairingSheet(
     onDismiss: () -> Unit,
     onPair: (host: String, port: Int, code: String) -> Unit,
     onConnectManual: (host: String, port: Int) -> Unit,
-    busy: Boolean
+    busy: Boolean,
+    // State field di-hoist ke ConnectScreen supaya input tidak hilang saat
+    // sheet ditutup (mis. setelah pairing gagal).
+    targetHost: String,
+    onTargetHostChange: (String) -> Unit,
+    pairPort: String,
+    onPairPortChange: (String) -> Unit,
+    pairCode: String,
+    onPairCodeChange: (String) -> Unit,
+    connectPort: String,
+    onConnectPortChange: (String) -> Unit,
+    selectedTab: Int, // 0: Pair, 1: Connect Langsung
+    onSelectedTabChange: (Int) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0: Pair, 1: Connect Langsung
-    var targetHost by rememberSaveable { mutableStateOf("192.168.1.") }
-    var pairPort by rememberSaveable { mutableStateOf("") }
-    var pairCode by rememberSaveable { mutableStateOf("") }
-    var connectPort by rememberSaveable { mutableStateOf("") }
 
     val quickPrefixes = listOf("192.168.1.", "192.168.0.", "10.0.0.", "127.0.0.1")
 
@@ -149,7 +169,7 @@ fun OtherDevicePairingSheet(
             ) {
                 Tab(
                     selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
+                    onClick = { onSelectedTabChange(0) },
                     text = {
                         Text(
                             "1. Pairing Baru",
@@ -160,7 +180,7 @@ fun OtherDevicePairingSheet(
                 )
                 Tab(
                     selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
+                    onClick = { onSelectedTabChange(1) },
                     text = {
                         Text(
                             "2. Connect Langsung",
@@ -187,7 +207,7 @@ fun OtherDevicePairingSheet(
                     quickPrefixes.forEach { prefix ->
                         FilterChip(
                             selected = targetHost.startsWith(prefix),
-                            onClick = { targetHost = prefix },
+                            onClick = { onTargetHostChange(prefix) },
                             label = { Text(prefix) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = Volt.copy(alpha = 0.2f),
@@ -202,13 +222,21 @@ fun OtherDevicePairingSheet(
             // Target IP Field
             OutlinedTextField(
                 value = targetHost,
-                onValueChange = { targetHost = it.trim() },
+                onValueChange = { onTargetHostChange(it.trim()) },
                 label = { Text("IP Target (contoh: 192.168.1.50)") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
-                shape = RoundedCornerShape(16.dp)
+                shape = RoundedCornerShape(16.dp),
+                isError = targetHost.isNotBlank() && !isValidTargetHost(targetHost)
             )
+            if (targetHost.isNotBlank() && !isValidTargetHost(targetHost)) {
+                Text(
+                    "IP belum lengkap — contoh: 192.168.1.50",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
 
             if (selectedTab == 0) {
                 // Mode Pairing Baru
@@ -236,7 +264,7 @@ fun OtherDevicePairingSheet(
 
                 OutlinedTextField(
                     value = pairPort,
-                    onValueChange = { pairPort = it.filter { c -> c.isDigit() } },
+                    onValueChange = { onPairPortChange(it.filter { c -> c.isDigit() }) },
                     label = { Text("Port Pairing (dari dialog HP target)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
@@ -246,7 +274,7 @@ fun OtherDevicePairingSheet(
 
                 OutlinedTextField(
                     value = pairCode,
-                    onValueChange = { pairCode = it.filter { c -> c.isDigit() }.take(6) },
+                    onValueChange = { onPairCodeChange(it.filter { c -> c.isDigit() }.take(6)) },
                     label = { Text("Kode Pairing 6 Digit") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
@@ -257,12 +285,12 @@ fun OtherDevicePairingSheet(
                 Button(
                     onClick = {
                         val port = pairPort.toIntOrNull()
-                        if (port != null && pairCode.length == 6 && targetHost.isNotBlank()) {
+                        if (port != null && pairCode.length == 6 && isValidTargetHost(targetHost)) {
                             onPair(targetHost.trim(), port, pairCode)
                             scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
                         }
                     },
-                    enabled = !busy && targetHost.isNotBlank() && pairPort.isNotEmpty() && pairCode.length == 6,
+                    enabled = !busy && isValidTargetHost(targetHost) && pairPort.isNotEmpty() && pairCode.length == 6,
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -302,7 +330,7 @@ fun OtherDevicePairingSheet(
 
                 OutlinedTextField(
                     value = connectPort,
-                    onValueChange = { connectPort = it.filter { c -> c.isDigit() } },
+                    onValueChange = { onConnectPortChange(it.filter { c -> c.isDigit() }) },
                     label = { Text("Port Connect (halaman utama Debugging Nirkabel)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
@@ -313,12 +341,12 @@ fun OtherDevicePairingSheet(
                 Button(
                     onClick = {
                         val port = connectPort.toIntOrNull()
-                        if (port != null && targetHost.isNotBlank()) {
+                        if (port != null && isValidTargetHost(targetHost)) {
                             onConnectManual(targetHost.trim(), port)
                             scope.launch { sheetState.hide() }.invokeOnCompletion { onDismiss() }
                         }
                     },
-                    enabled = !busy && targetHost.isNotBlank() && connectPort.isNotEmpty(),
+                    enabled = !busy && isValidTargetHost(targetHost) && connectPort.isNotEmpty(),
                     modifier = Modifier.fillMaxWidth().height(50.dp),
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(

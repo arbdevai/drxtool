@@ -1,13 +1,8 @@
 package com.arbdevai.drxtool.ui.screens
 
-import android.Manifest
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,9 +52,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbdevai.drxtool.adb.AdbStatus
+import com.arbdevai.drxtool.data.SavedConnect
 import com.arbdevai.drxtool.ui.AdbViewModel
 import com.arbdevai.drxtool.ui.components.DeveloperOptionsGuideCard
 import com.arbdevai.drxtool.ui.components.OtherDevicePairingSheet
@@ -157,6 +152,7 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val lastResult by viewModel.lastResult.collectAsStateWithLifecycle()
     val discovered by viewModel.discoveredPairing.collectAsStateWithLifecycle()
+    val savedConnect by viewModel.savedConnect.collectAsStateWithLifecycle(initialValue = SavedConnect())
     val context = LocalContext.current
 
     var host by rememberSaveable { mutableStateOf("127.0.0.1") }
@@ -167,21 +163,33 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     var pairManual by rememberSaveable { mutableStateOf(false) }
     var openedSettings by rememberSaveable { mutableStateOf(false) }
     var showOtherDeviceSheet by rememberSaveable { mutableStateOf(false) }
+    // State sheet Perangkat Lain di-hoist ke sini supaya input tidak hilang
+    // saat sheet ditutup (dulu state-nya hidup di dalam sheet dan lenyap
+    // begitu sheet ditutup setelah pairing gagal).
+    var otherHost by rememberSaveable { mutableStateOf("192.168.1.") }
+    var otherPairPort by rememberSaveable { mutableStateOf("") }
+    var otherPairCode by rememberSaveable { mutableStateOf("") }
+    var otherConnectPort by rememberSaveable { mutableStateOf("") }
+    var otherTab by rememberSaveable { mutableStateOf(0) }
 
-    // Minta izin notifikasi (Android 13+) agar notifikasi pairing gaya Shizuku bisa muncul
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { _ -> }
-
+    // Izin notifikasi HANYA diminta sekali dari dialog Home (dengan
+    // penjelasan) — dulu ConnectScreen juga langsung meminta sendiri tanpa
+    // penjelasan, jadi user ditanya dua kali.
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }
-        }
         viewModel.startDiscovery()
     }
     DisposableEffect(Unit) { onDispose { viewModel.stopDiscovery() } }
+
+    // Isi form dari host & port terakhir yang dipakai (hanya kalau field
+    // masih di nilai awal — jangan menimpa yang sedang diketik user).
+    LaunchedEffect(savedConnect) {
+        val saved = savedConnect
+        if (saved.pairHost.isNotEmpty() && host == "127.0.0.1") host = saved.pairHost
+        if (saved.pairPort > 0 && pairPort.isEmpty()) pairPort = saved.pairPort.toString()
+        if (saved.connectHost.isNotEmpty() && connectHost.isEmpty()) connectHost = saved.connectHost
+        if (saved.connectPort > 0 && connectPort.isEmpty()) connectPort = saved.connectPort.toString()
+        if (saved.pairHost.isNotEmpty() && otherHost == "192.168.1.") otherHost = saved.pairHost
+    }
 
     LaunchedEffect(discovered) {
         val found = discovered
@@ -631,7 +639,17 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             onDismiss = { showOtherDeviceSheet = false },
             onPair = { h, p, c -> viewModel.pair(h, p, c) },
             onConnectManual = { h, p -> viewModel.connectManual(h, p) },
-            busy = busy
+            busy = busy,
+            targetHost = otherHost,
+            onTargetHostChange = { otherHost = it },
+            pairPort = otherPairPort,
+            onPairPortChange = { otherPairPort = it },
+            pairCode = otherPairCode,
+            onPairCodeChange = { otherPairCode = it },
+            connectPort = otherConnectPort,
+            onConnectPortChange = { otherConnectPort = it },
+            selectedTab = otherTab,
+            onSelectedTabChange = { otherTab = it }
         )
     }
 }

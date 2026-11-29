@@ -3,14 +3,19 @@ package com.arbdevai.drxtool.data
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import com.arbdevai.drxtool.adb.isSystemApkPath
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 object PackageRepository {
     suspend fun load(
         pm: PackageManager,
-        uninstalledUser0: Set<String> = emptySet()
+        uninstalledUser0: Set<String> = emptySet(),
+        /** Path APK paket yang di-uninstall (dari `pm list packages -f -u`):
+         *  dipakai untuk menentukan isSystem tanpa menebak. */
+        uninstalledPaths: Map<String, String> = emptyMap()
     ): List<AppPackage> = withContext(Dispatchers.IO) {
         val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
@@ -46,19 +51,26 @@ object PackageRepository {
             )
         }.toMutableList()
         // Paket yang sudah di-uninstall user 0 tidak muncul di PackageManager,
-        // tambahkan dari daftar ADB agar bisa di-restore.
+        // tambahkan dari daftar ADB agar bisa di-restore. Label diambil dari
+        // katalog kalau ada, kalau tidak dirapikan dari nama paket (bukan
+        // nama mentah). isSystem ditentukan dari path APK sebenarnya, bukan
+        // ditebak true — aplikasi user yang di-uninstall bukan aplikasi sistem.
         for (pkg in uninstalledUser0) {
             if (pkg !in installedNames) {
+                val info = BloatCatalog.infoFor(pkg)
+                val path = uninstalledPaths[pkg] ?: ""
                 result.add(
                     AppPackage(
                         packageName = pkg,
-                        label = pkg,
+                        // Nama tampilan dari katalog kalau ada (mis. "Google
+                        // Docs"), kalau tidak dirapikan dari nama paket.
+                        label = info?.note ?: prettyLabel(pkg),
                         versionName = "",
-                        isSystem = true,
+                        isSystem = path.isNotEmpty() && isSystemApkPath(path),
                         isEnabled = false,
                         apkSizeBytes = 0L,
                         isUninstalledUser0 = true,
-                        bloat = BloatCatalog.infoFor(pkg)
+                        bloat = info
                     )
                 )
             } else {
@@ -90,9 +102,9 @@ object PackageRepository {
     fun formatSize(bytes: Long): String {
         if (bytes <= 0) return "-"
         val kb = bytes / 1024.0
-        if (kb < 1024) return "%.0f KB".format(kb)
+        if (kb < 1024) return String.format(Locale.US, "%.0f KB", kb)
         val mb = kb / 1024.0
-        if (mb < 1024) return "%.1f MB".format(mb)
-        return "%.2f GB".format(mb / 1024.0)
+        if (mb < 1024) return String.format(Locale.US, "%.1f MB", mb)
+        return String.format(Locale.US, "%.2f GB", mb / 1024.0)
     }
 }

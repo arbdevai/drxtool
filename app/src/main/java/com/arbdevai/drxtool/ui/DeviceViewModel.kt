@@ -42,7 +42,7 @@ private fun parsePropValue(output: String, key: String): String {
 /** Versi Android dari SDK — kanonik. getprop ro.build.version.release
  *  terbukti tidak bisa dipercaya: log user 2026-11-29 menunjukkan REL=9
  *  padahal SDK=34 (Android 14). */
-private fun versionFromSdk(sdk: String): String = when (sdk) {
+internal fun versionFromSdk(sdk: String): String = when (sdk) {
     "30" -> "11"
     "31" -> "12"
     "32" -> "12L"
@@ -50,6 +50,7 @@ private fun versionFromSdk(sdk: String): String = when (sdk) {
     "34" -> "14"
     "35" -> "15"
     "36" -> "16"
+    "37" -> "17"
     else -> ""
 }
 
@@ -123,13 +124,15 @@ class DeviceViewModel(application: Application) : AndroidViewModel(application) 
                 val statusCode = parseBatteryValue(batteryOut, "status")
                 val batteryStatus = when (statusCode) {
                     "2" -> "Mengisi daya"
-                    "3" -> "Tidak mengisi"
+                    // Status 3 = discharging (baterai dipakai), bukan
+                    // "tidak mengisi" — 4 yang berarti not charging.
+                    "3" -> "Dipakai"
                     "4" -> "Tidak mengisi"
                     "5" -> "Penuh"
                     else -> "-"
                 }
                 val tempRaw = parseBatteryValue(batteryOut, "temperature").toIntOrNull()
-                val batteryTemp = if (tempRaw != null) "%.1f C".format(tempRaw / 10.0) else "-"
+                val batteryTemp = if (tempRaw != null) String.format(java.util.Locale.US, "%.1f C", tempRaw / 10.0) else "-"
                 _info.value = DeviceInfo(
                     model = model,
                     brand = brand,

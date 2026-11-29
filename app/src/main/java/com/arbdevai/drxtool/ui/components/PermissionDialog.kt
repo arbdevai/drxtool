@@ -32,7 +32,7 @@ import com.arbdevai.drxtool.ui.theme.Volt
 
 /**
  * Dialog izin notifikasi sistem (Android 13+).
- * Menjelaskan fungsi notifikasi Shizuku & update status.
+ * Menjelaskan fungsi notifikasi pairing gaya Shizuku.
  */
 @Composable
 fun NotificationPermissionDialog(
@@ -74,8 +74,7 @@ fun NotificationPermissionDialog(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    "1. Menampilkan prompt kode pairing di status bar (gaya Shizuku) sehingga Anda dapat memasukkan kode langsung tanpa split-screen.\n" +
-                    "2. Memantau progres unduhan pembaruan in-app updater.",
+                    "Menampilkan prompt kode pairing di status bar (gaya Shizuku) sehingga Anda dapat memasukkan kode langsung tanpa split-screen.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

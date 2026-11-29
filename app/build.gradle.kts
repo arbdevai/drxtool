@@ -14,8 +14,8 @@ android {
         applicationId = "com.arbdevai.drxtool"
         minSdk = 30
         targetSdk = 36
-        versionCode = 14
-        versionName = "1.4.1"
+        versionCode = 15
+        versionName = "1.4.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -77,7 +77,13 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 aktif sejak v1.4.2 (audit): APK rilis turun dari ~57 MB
+            // karena dependensi mati dihapus + kode/resource tak terpakai
+            // dibuang. Keep-rule ada di proguard-rules.pro (serialization,
+            // libadb, Conscrypt, SpongyCastle, BuildConfig). Debug tetap
+            // tanpa R8 supaya build cepat.
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -119,7 +125,7 @@ android {
             val output = this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl
             if (output != null) {
                 val abi = output.getFilter("ABI") ?: "universal"
-                val vName = variant.versionName ?: "1.4.0"
+                val vName = variant.versionName ?: "0.0.0"
                 val bType = variant.buildType.name
                 output.outputFileName = "DrxTool-v${vName}-${abi}-${bType}.apk"
             }
@@ -133,29 +139,17 @@ dependencies {
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
-    implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.material.icons)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
-    implementation(libs.androidx.navigation.compose)
     implementation(libs.androidx.datastore)
 
-    // Networking & Serialization
-    implementation(libs.retrofit)
-    implementation(libs.retrofit.kotlinx.serialization)
+    // Networking & Serialization (Retrofit/Coil/zxing/Work dihapus v1.4.2:
+    // tidak ada referensi di kode — updater pakai OkHttp langsung.)
     implementation(libs.okhttp)
-    implementation(libs.okhttp.logging)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
-
-    // Image & Media
-    implementation(libs.coil.compose)
-    implementation(libs.coil.network.okhttp)
-
-    // Utilities
-    implementation(libs.zxing.core)
-    implementation(libs.androidx.work.runtime.ktx)
 
     // Wireless ADB tanpa Shizuku: libadb-android (Apache-2.0) + SpongyCastle.
     // TLS 1.3 dari provider platform (Android 11+ sudah mendukung) — Conscrypt

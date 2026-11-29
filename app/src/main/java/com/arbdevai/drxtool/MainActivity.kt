@@ -85,6 +85,21 @@ class MainActivity : ComponentActivity() {
         handlePairIntent(intent)
     }
 
+    // Dialog pairing harus bertahan saat rotasi layar (dulu hilang karena
+    // field Activity dibuat ulang tanpa disimpan).
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        pairDialogData?.let {
+            outState.putString(KEY_PAIR_HOST, it.host)
+            outState.putInt(KEY_PAIR_PORT, it.port)
+        }
+    }
+
+    companion object {
+        private const val KEY_PAIR_HOST = "pair_dialog_host"
+        private const val KEY_PAIR_PORT = "pair_dialog_port"
+    }
+
     private fun handlePairIntent(intent: Intent) {
         if (intent.getBooleanExtra(PairingNotificationManager.EXTRA_OPEN_PAIR_DIALOG, false)) {
             val host = intent.getStringExtra(PairingNotificationManager.EXTRA_HOST) ?: "127.0.0.1"
@@ -99,12 +114,17 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        savedInstanceState?.let {
+            val host = it.getString(KEY_PAIR_HOST)
+            val port = it.getInt(KEY_PAIR_PORT, -1)
+            if (host != null && port > 0) pairDialogData = DiscoveredPairing(host, port)
+        }
         handlePairIntent(intent)
         setContent {
-            DrxTheme(darkTheme = true) {
+            DrxTheme {
                 var screen by rememberSaveable { mutableStateOf(DrxScreen.HOME) }
                 val imeVisible = WindowInsets.isImeVisible
-                var islandMessage by remember { mutableStateOf<String?>(null) }
+                var islandMessage by rememberSaveable { mutableStateOf<String?>(null) }
                 val showMessage: (String) -> Unit = { message ->
                     islandMessage = message
                 }
