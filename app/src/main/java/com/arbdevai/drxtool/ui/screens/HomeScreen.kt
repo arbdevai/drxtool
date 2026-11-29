@@ -1,5 +1,10 @@
 package com.arbdevai.drxtool.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,22 +33,36 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.arbdevai.drxtool.adb.AdbStatus
 import com.arbdevai.drxtool.ui.AdbViewModel
 import com.arbdevai.drxtool.ui.DeviceViewModel
 import com.arbdevai.drxtool.ui.DrxScreen
 import com.arbdevai.drxtool.ui.PackageViewModel
+import com.arbdevai.drxtool.ui.UpdateViewModel
+import com.arbdevai.drxtool.ui.components.InstallPermissionDialog
+import com.arbdevai.drxtool.ui.components.NotificationPermissionDialog
+import com.arbdevai.drxtool.ui.components.UpdateCard
 import com.arbdevai.drxtool.ui.theme.Volt
+import java.io.File
 
 @Composable
 private fun MenuCard(
@@ -98,12 +117,63 @@ fun HomeScreen(onNavigate: (DrxScreen) -> Unit) {
     val adbViewModel: AdbViewModel = viewModel()
     val packageViewModel: PackageViewModel = viewModel()
     val deviceViewModel: DeviceViewModel = viewModel()
+    val updateViewModel: UpdateViewModel = viewModel()
+
     val status by adbViewModel.status.collectAsStateWithLifecycle()
     val packages by packageViewModel.packages.collectAsStateWithLifecycle()
     val deviceInfo by deviceViewModel.info.collectAsStateWithLifecycle()
     val deviceLoading by deviceViewModel.loading.collectAsStateWithLifecycle()
+    val updateState by updateViewModel.state.collectAsStateWithLifecycle()
+
+    val context = LocalContext.current
     val connected = status == AdbStatus.Connected
     val bloatCount = packages.count { it.isBloat }
+
+    var showNotifPermissionDialog by rememberSaveable { mutableStateOf(false) }
+    var showInstallPermissionDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingApkToInstall by remember { mutableStateOf<File?>(null) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                showNotifPermissionDialog = true
+            }
+        }
+    }
+
+    if (showNotifPermissionDialog) {
+        NotificationPermissionDialog(
+            onConfirm = {
+                showNotifPermissionDialog = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            },
+            onDismiss = { showNotifPermissionDialog = false }
+        )
+    }
+
+    if (showInstallPermissionDialog) {
+        InstallPermissionDialog(
+            onOpenSettings = {
+                showInstallPermissionDialog = false
+                updateViewModel.openInstallPermissionSettings()
+            },
+            onDismiss = { showInstallPermissionDialog = false }
+        )
+    }
+
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val apk = pendingApkToInstall
+        if (apk != null && updateViewModel.canRequestPackageInstalls()) {
+            pendingApkToInstall = null
+            updateViewModel.triggerInstall(apk)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -267,6 +337,22 @@ fun HomeScreen(onNavigate: (DrxScreen) -> Unit) {
                 }
             }
         }
+
+        // In-App Updater Card
+        UpdateCard(
+            state = updateState,
+            onCheck = { updateViewModel.checkForUpdates() },
+            onDownload = { url, size -> updateViewModel.downloadUpdate(url, size) },
+            onInstall = { apkFile ->
+                if (!updateViewModel.canRequestPackageInstalls()) {
+                    pendingApkToInstall = apkFile
+                    showInstallPermissionDialog = true
+                } else {
+                    updateViewModel.triggerInstall(apkFile)
+                }
+            },
+            onDismissResult = { updateViewModel.resetState() }
+        )
 
         Text(
             "Menu",

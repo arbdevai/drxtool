@@ -1,9 +1,13 @@
 package com.arbdevai.drxtool.ui.screens
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,7 +27,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.LinkOff
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -50,16 +57,18 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbdevai.drxtool.adb.AdbStatus
 import com.arbdevai.drxtool.ui.AdbViewModel
+import com.arbdevai.drxtool.ui.components.DeveloperOptionsGuideCard
+import com.arbdevai.drxtool.ui.components.OtherDevicePairingSheet
 import com.arbdevai.drxtool.ui.theme.Volt
 
 private enum class StepState { DONE, ACTIVE, PENDING }
 
-/** Buka halaman Wireless Debugging. adjacent=true membuka Settings di
- *  split-screen sebelah DrxTool, jadi dialog pairing tidak tertutup. */
-private fun openWirelessDebugSettings(context: Context, adjacent: Boolean) {
+/** Buka halaman Wireless Debugging di Pengaturan sistem. */
+private fun openWirelessDebugSettings(context: Context) {
     val actions = listOf(
         "android.settings.WIRELESS_DEBUG_SETTINGS",
         Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS,
@@ -68,7 +77,6 @@ private fun openWirelessDebugSettings(context: Context, adjacent: Boolean) {
     for (action in actions) {
         try {
             val intent = Intent(action).apply {
-                if (adjacent) addFlags(Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -94,13 +102,13 @@ private fun WizardStep(
         )
     ) {
         Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .background(
                             if (state == StepState.PENDING) MaterialTheme.colorScheme.surfaceContainerHigh
@@ -113,7 +121,7 @@ private fun WizardStep(
                             Icons.Filled.Check,
                             contentDescription = null,
                             tint = Color(0xFF000000),
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(18.dp)
                         )
                     } else {
                         Text(
@@ -125,10 +133,10 @@ private fun WizardStep(
                         )
                     }
                 }
-                Column(modifier = Modifier.padding(start = 10.dp)) {
+                Column(modifier = Modifier.padding(start = 12.dp)) {
                     Text(
                         title,
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
@@ -150,6 +158,7 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     val lastResult by viewModel.lastResult.collectAsStateWithLifecycle()
     val discovered by viewModel.discoveredPairing.collectAsStateWithLifecycle()
     val context = LocalContext.current
+
     var host by rememberSaveable { mutableStateOf("127.0.0.1") }
     var pairPort by rememberSaveable { mutableStateOf("") }
     var pairCode by rememberSaveable { mutableStateOf("") }
@@ -157,16 +166,27 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     var connectPort by rememberSaveable { mutableStateOf("") }
     var pairManual by rememberSaveable { mutableStateOf(false) }
     var openedSettings by rememberSaveable { mutableStateOf(false) }
+    var showOtherDeviceSheet by rememberSaveable { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) { viewModel.startDiscovery() }
+    // Minta izin notifikasi (Android 13+) agar notifikasi pairing gaya Shizuku bisa muncul
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ -> }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        viewModel.startDiscovery()
+    }
     DisposableEffect(Unit) { onDispose { viewModel.stopDiscovery() } }
 
     LaunchedEffect(discovered) {
         val found = discovered
         if (found != null) {
             if (pairPort.isEmpty()) pairPort = found.port.toString()
-            // Isi awal kolom manual dari hasil deteksi (tidak menimpa kalau
-            // user sudah mengetik sendiri).
             if (host == "127.0.0.1") host = found.host
             if (connectHost.isEmpty()) connectHost = found.host
         }
@@ -213,22 +233,23 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .imePadding()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                "Koneksi",
+                "Koneksi ADB",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
-                "3 langkah, pairing sekali ketuk",
+                "Pairing nirkabel cepat dengan notifikasi otomatis",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
+        // Status Koneksi Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
@@ -241,15 +262,15 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier.size(64.dp),
+                    modifier = Modifier.size(56.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     CircularProgressIndicator(
                         progress = { if (isConnected) 1f else 0f },
-                        modifier = Modifier.size(64.dp),
+                        modifier = Modifier.size(56.dp),
                         color = Volt,
                         trackColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        strokeWidth = 6.dp
+                        strokeWidth = 5.dp
                     )
                     Icon(
                         if (isConnected) Icons.Filled.Check else Icons.Filled.LinkOff,
@@ -259,10 +280,10 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                         modifier = Modifier.size(24.dp)
                     )
                 }
-                Column(modifier = Modifier.padding(start = 12.dp)) {
+                Column(modifier = Modifier.padding(start = 14.dp)) {
                     Text(
                         statusText,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
@@ -274,51 +295,121 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             }
         }
 
-        WizardStep(
-            number = 1,
-            title = "Aktifkan Wireless Debugging",
-            subtitle = "Buka Settings, nyalakan, lalu tap Pair device with pairing code",
-            state = step1State
-        ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(
-                    onClick = {
-                        openedSettings = true
-                        openWirelessDebugSettings(context, false)
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(20.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Volt,
-                        contentColor = Color(0xFF000000)
-                    )
-                ) {
-                    Text("Buka Pengaturan", fontWeight = FontWeight.Bold)
-                }
-                OutlinedButton(
-                    onClick = {
-                        openedSettings = true
-                        openWirelessDebugSettings(context, true)
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(20.dp),
-                    border = BorderStroke(1.dp, Volt),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Volt)
-                ) {
-                    Text("Split-Screen", fontWeight = FontWeight.Bold)
-                }
-            }
-            Text(
-                "Split-Screen membuka Settings di sebelah DrxTool, jadi dialog pairing tidak tertutup saat pindah aplikasi.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+        // 4. Panduan Opsi Pengembang per Merk HP (Xiaomi, Samsung, Oppo, Vivo, dll)
+        DeveloperOptionsGuideCard()
+
+        // 3. Menu Pairing Perangkat Lain (Other Device)
+        Card(
+            onClick = { showOtherDeviceSheet = true },
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
             )
+        ) {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(Volt),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Devices,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(
+                        "Pairing Perangkat Lain (Other Device)",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Hubungkan HP lain, tablet, atau emulator di jaringan yang sama",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    Icons.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = Volt,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
 
+        // Langkah 1: Buka Settings
+        WizardStep(
+            number = 1,
+            title = "Buka Pengaturan Developer",
+            subtitle = "Nyalakan Debugging Nirkabel > Sambungkan dengan kode",
+            state = step1State
+        ) {
+            Button(
+                onClick = {
+                    openedSettings = true
+                    viewModel.startDiscovery()
+                    openWirelessDebugSettings(context)
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Volt,
+                    contentColor = Color(0xFF000000)
+                )
+            ) {
+                Icon(
+                    Icons.Filled.Tune,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    "Buka Pengaturan Sekarang",
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+            }
+
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        Icons.Filled.NotificationsActive,
+                        contentDescription = null,
+                        tint = Volt,
+                        modifier = Modifier.size(20.dp).padding(top = 2.dp)
+                    )
+                    Text(
+                        "Metode Notifikasi (Gaya Shizuku): Saat Anda mengetuk 'Sambungkan dengan kode' di Pengaturan, notifikasi DrxTool otomatis muncul di status bar HP. Cukup tarik tirai notifikasi dan masukkan kode 6-digit langsung di sana — tidak perlu split-screen!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(start = 8.dp)
+                    )
+                }
+            }
+        }
+
+        // Langkah 2: Pairing
         WizardStep(
             number = 2,
-            title = "Pairing",
-            subtitle = "Masukkan kode 6 digit dari dialog pairing",
+            title = "Pairing HP Ini",
+            subtitle = "Bisa lewat notifikasi status bar atau form di bawah",
             state = step2State
         ) {
             if (step2Done) {
@@ -331,19 +422,40 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             } else {
                 val found = discovered
                 if (!pairManual && found != null) {
-                    Text(
-                        "Terdeteksi otomatis: ${found.host}:${found.port}",
-                        style = MaterialTheme.typography.bodySmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Volt
-                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = Volt.copy(alpha = 0.15f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(Volt)
+                            )
+                            Text(
+                                "Layanan terdeteksi otomatis: ${found.host}:${found.port}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                color = Volt,
+                                modifier = Modifier.padding(start = 8.dp)
+                            )
+                        }
+                    }
                 } else if (!pairManual) {
                     Text(
-                        "Mencari layanan pairing... buka dialog Pair device di Settings, atau isi manual.",
+                        "Mencari layanan pairing... Buka dialog 'Sambungkan perangkat dengan kode' di Pengaturan, atau isi manual.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+
                 if (pairManual) {
                     OutlinedTextField(
                         value = host,
@@ -351,7 +463,7 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                         label = { Text("Host / IP HP") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        shape = RoundedCornerShape(20.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
                     OutlinedTextField(
                         value = pairPort,
@@ -360,15 +472,17 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(20.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
                 }
+
                 TextButton(
                     onClick = { pairManual = !pairManual },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(if (pairManual) "Pakai deteksi otomatis" else "Isi manual (IP & port)")
                 }
+
                 OutlinedTextField(
                     value = pairCode,
                     onValueChange = { pairCode = it.filter { c -> c.isDigit() }.take(6) },
@@ -376,8 +490,9 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(20.dp)
+                    shape = RoundedCornerShape(16.dp)
                 )
+
                 Button(
                     onClick = {
                         val port = pairPort.toIntOrNull()
@@ -389,7 +504,7 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     enabled = !busy && pairCode.length == 6 && pairPort.isNotEmpty() &&
                         (!pairManual || host.isNotBlank()) && (pairManual || found != null),
                     modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(24.dp),
+                    shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = Volt,
                         contentColor = Color(0xFF000000)
@@ -413,10 +528,11 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             }
         }
 
+        // Langkah 3: Terhubung
         WizardStep(
             number = 3,
-            title = "Terhubung",
-            subtitle = "Otomatis setelah pairing berhasil",
+            title = "Status Koneksi",
+            subtitle = "Otomatis tersambung setelah pairing selesai",
             state = step3State
         ) {
             if (isConnected) {
@@ -430,14 +546,16 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     OutlinedButton(
                         onClick = { viewModel.disconnect() },
                         enabled = !busy,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp)
                     ) {
                         Text("Disconnect")
                     }
                     OutlinedButton(
                         onClick = { viewModel.resetKeys() },
                         enabled = !busy,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(16.dp)
                     ) {
                         Text("Reset Kunci")
                     }
@@ -458,7 +576,7 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                         label = { Text("Host / IP HP") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        shape = RoundedCornerShape(20.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
                     OutlinedTextField(
                         value = connectPort,
@@ -467,7 +585,7 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        shape = RoundedCornerShape(20.dp)
+                        shape = RoundedCornerShape(16.dp)
                     )
                     Text(
                         "IP & port connect ada di halaman Wireless Debugging, di bawah tombolnya (bukan port pairing).",
@@ -483,14 +601,16 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                                 }
                             },
                             enabled = !busy && connectPort.isNotEmpty() && connectHost.isNotBlank(),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(16.dp)
                         ) {
                             Text("Connect Manual")
                         }
                         OutlinedButton(
                             onClick = { viewModel.connectAuto() },
                             enabled = !busy,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(16.dp)
                         ) {
                             Text("Auto Connect")
                         }
@@ -503,6 +623,15 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             "Setelah selesai, matikan Wireless Debugging di Settings. Kunci RSA tersimpan di file privat aplikasi dan dipakai lagi saat pairing berikutnya.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+
+    if (showOtherDeviceSheet) {
+        OtherDevicePairingSheet(
+            onDismiss = { showOtherDeviceSheet = false },
+            onPair = { h, p, c -> viewModel.pair(h, p, c) },
+            onConnectManual = { h, p -> viewModel.connectManual(h, p) },
+            busy = busy
         )
     }
 }

@@ -40,6 +40,15 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <receiver
+            android:name=".adb.PairingNotificationReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.arbdevai.drxtool.ACTION_PAIR_REPLY" />
+                <action android:name="com.arbdevai.drxtool.ACTION_DISMISS_PAIRING" />
+            </intent-filter>
+        </receiver>
+
     </application>
 
 </manifest>

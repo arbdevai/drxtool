@@ -1,5 +1,6 @@
 package com.arbdevai.drxtool
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -11,13 +12,18 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
@@ -27,34 +33,40 @@ import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.arbdevai.drxtool.adb.DiscoveredPairing
+import com.arbdevai.drxtool.adb.PairingNotificationManager
 import com.arbdevai.drxtool.ui.AdbViewModel
 import com.arbdevai.drxtool.ui.DrxScreen
 import com.arbdevai.drxtool.ui.HistoryViewModel
 import com.arbdevai.drxtool.ui.LogViewModel
 import com.arbdevai.drxtool.ui.PackageViewModel
 import com.arbdevai.drxtool.ui.TerminalViewModel
+import com.arbdevai.drxtool.ui.components.DynamicIslandNotification
 import com.arbdevai.drxtool.ui.screens.ConnectScreen
 import com.arbdevai.drxtool.ui.screens.HistoryScreen
 import com.arbdevai.drxtool.ui.screens.HomeScreen
@@ -62,45 +74,101 @@ import com.arbdevai.drxtool.ui.screens.LogScreen
 import com.arbdevai.drxtool.ui.screens.PackagesScreen
 import com.arbdevai.drxtool.ui.screens.TerminalScreen
 import com.arbdevai.drxtool.ui.theme.DrxTheme
-import kotlinx.coroutines.launch
+import com.arbdevai.drxtool.ui.theme.Volt
 
 class MainActivity : ComponentActivity() {
+    private var pairDialogData by mutableStateOf<DiscoveredPairing?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handlePairIntent(intent)
+    }
+
+    private fun handlePairIntent(intent: Intent) {
+        if (intent.getBooleanExtra(PairingNotificationManager.EXTRA_OPEN_PAIR_DIALOG, false)) {
+            val host = intent.getStringExtra(PairingNotificationManager.EXTRA_HOST) ?: "127.0.0.1"
+            val port = intent.getIntExtra(PairingNotificationManager.EXTRA_PORT, -1)
+            if (port > 0) {
+                pairDialogData = DiscoveredPairing(host, port)
+            }
+        }
+    }
+
     @OptIn(ExperimentalLayoutApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handlePairIntent(intent)
         setContent {
             DrxTheme(darkTheme = true) {
                 var screen by rememberSaveable { mutableStateOf(DrxScreen.HOME) }
-                // Keyboard terbuka -> navbar disembunyikan dan ruangnya
-                // dikembalikan ke konten. Ruang hitam di screenshot user
-                // saat keyboard muncul adalah padding 92dp yang dicadangkan
-                // untuk navbar + window background, bukan cuma warna pill-nya.
-                // isImeVisible itu Boolean biasa (getter @Composable), bukan
-                // State — jadi tanpa `by` dan tanpa `.value`.
                 val imeVisible = WindowInsets.isImeVisible
-                val snackbarHostState = remember { SnackbarHostState() }
-                val scope = rememberCoroutineScope()
+                var islandMessage by remember { mutableStateOf<String?>(null) }
                 val showMessage: (String) -> Unit = { message ->
-                    scope.launch { snackbarHostState.showSnackbar(message) }
+                    islandMessage = message
                 }
                 BackHandler(enabled = screen != DrxScreen.HOME) {
                     screen = DrxScreen.HOME
                 }
-                Scaffold(
-                    modifier = Modifier.fillMaxSize(),
-                    snackbarHost = {
-                        SnackbarHost(snackbarHostState) { data ->
-                            Snackbar(
-                                snackbarData = data,
-                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                                contentColor = MaterialTheme.colorScheme.onSurface,
-                                actionColor = MaterialTheme.colorScheme.primary,
-                                dismissActionContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                shape = RoundedCornerShape(20.dp)
-                            )
+
+                // Popup dialog kode pairing saat notifikasi ditekan
+                val target = pairDialogData
+                if (target != null) {
+                    val adbVm: AdbViewModel = viewModel()
+                    var codeInput by rememberSaveable { mutableStateOf("") }
+                    AlertDialog(
+                        onDismissRequest = { pairDialogData = null },
+                        shape = RoundedCornerShape(24.dp),
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                        title = {
+                            Text("Masukkan Kode Pairing", fontWeight = FontWeight.Bold)
+                        },
+                        text = {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    "Layanan pairing terdeteksi di ${target.host}:${target.port}.\n" +
+                                    "Masukkan kode 6-digit dari dialog Wireless Debugging:",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                OutlinedTextField(
+                                    value = codeInput,
+                                    onValueChange = { codeInput = it.filter { c -> c.isDigit() }.take(6) },
+                                    label = { Text("Kode 6 Digit") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                    shape = RoundedCornerShape(16.dp)
+                                )
+                            }
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    val code = codeInput
+                                    pairDialogData = null
+                                    adbVm.pair(target.host, target.port, code)
+                                },
+                                enabled = codeInput.length == 6,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Volt,
+                                    contentColor = Color.Black
+                                )
+                            ) {
+                                Text("Pair & Sambungkan", fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { pairDialogData = null }) {
+                                Text("Batal")
+                            }
                         }
-                    }
+                    )
+                }
+
+                Scaffold(
+                    modifier = Modifier.fillMaxSize()
                 ) { innerPadding ->
                     Box(
                         modifier = Modifier
@@ -156,6 +224,16 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         }
+
+                        // Notifikasi melayang Dynamic Island di bagian atas layar
+                        DynamicIslandNotification(
+                            message = islandMessage,
+                            onDismiss = { islandMessage = null },
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 10.dp, start = 16.dp, end = 16.dp)
+                        )
                         if (!imeVisible) {
                             NavigationBar(
                             modifier = Modifier

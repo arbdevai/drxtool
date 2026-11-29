@@ -9,6 +9,7 @@ import com.arbdevai.drxtool.adb.DrxLogger
 import com.arbdevai.drxtool.adb.AdbStatus
 import com.arbdevai.drxtool.adb.DiscoveredPairing
 import com.arbdevai.drxtool.adb.PairingDiscovery
+import com.arbdevai.drxtool.adb.PairingNotificationManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,12 +25,42 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
     private val discovery = PairingDiscovery(application.applicationContext)
     val discoveredPairing: StateFlow<DiscoveredPairing?> = discovery.discovered
 
-    fun startDiscovery() = discovery.start()
+    init {
+        viewModelScope.launch {
+            discoveredPairing.collect { found ->
+                if (found != null && status.value != AdbStatus.Connected) {
+                    PairingNotificationManager.showServiceFound(
+                        getApplication(),
+                        found.host,
+                        found.port
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            status.collect { s ->
+                if (s == AdbStatus.Connected) {
+                    PairingNotificationManager.dismiss(getApplication())
+                }
+            }
+        }
+    }
 
-    fun stopDiscovery() = discovery.stop()
+    fun startDiscovery(showNotification: Boolean = true) {
+        discovery.start()
+        if (showNotification && status.value != AdbStatus.Connected) {
+            PairingNotificationManager.showSearching(getApplication())
+        }
+    }
+
+    fun stopDiscovery() {
+        discovery.stop()
+        PairingNotificationManager.dismiss(getApplication())
+    }
 
     override fun onCleared() {
         discovery.stop()
+        PairingNotificationManager.dismiss(getApplication())
         super.onCleared()
     }
 
