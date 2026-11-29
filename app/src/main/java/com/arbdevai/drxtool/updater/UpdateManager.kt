@@ -85,7 +85,16 @@ class UpdateManager(private val context: Context) {
                 .header("User-Agent", "DrxTool-App")
                 .build()
 
+            val currentVersion = BuildConfig.VERSION_NAME
             val response = httpClient.newCall(request).execute()
+            if (response.code == 404) {
+                // /releases/latest mengembalikan 404 kalau repo belum pernah
+                // mempublikasikan rilis sama sekali. Itu bukan error jaringan
+                // atau error aplikasi — tidak ada pembaruan yang bisa dicek.
+                DrxLogger.i("Updater", "Belum ada rilis di GitHub.")
+                _state.value = UpdateState.UpToDate(currentVersion)
+                return@withContext
+            }
             if (!response.isSuccessful) {
                 _state.value = UpdateState.Error("HTTP ${response.code}: Gagal mengambil data rilis.")
                 return@withContext
@@ -99,11 +108,17 @@ class UpdateManager(private val context: Context) {
 
             val release = json.decodeFromString<GithubRelease>(bodyString)
             val remoteVersion = release.tag_name.removePrefix("v")
-            val currentVersion = BuildConfig.VERSION_NAME
 
             if (compareSemVer(remoteVersion, currentVersion) > 0) {
-                // Pilih asset APK universal atau APK pertama yang sesuai
-                val apkAsset = release.assets.firstOrNull { it.name.endsWith(".apk") }
+                // Pilih asset APK sesuai ABI perangkat (mis. arm64-v8a),
+                // fallback ke universal, terakhir APK .apk pertama.
+                val primaryAbi = Build.SUPPORTED_ABIS.firstOrNull().orEmpty()
+                val apkAsset = release.assets.firstOrNull {
+                    it.name.endsWith(".apk") && primaryAbi.isNotEmpty() &&
+                        it.name.contains("-$primaryAbi-")
+                } ?: release.assets.firstOrNull {
+                    it.name.endsWith(".apk") && it.name.contains("-universal-")
+                } ?: release.assets.firstOrNull { it.name.endsWith(".apk") }
                 if (apkAsset != null) {
                     _state.value = UpdateState.Available(
                         versionName = release.tag_name,
@@ -210,7 +225,16 @@ class UpdateManager(private val context: Context) {
                 PackageManager.GET_SIGNATURES or PackageManager.GET_ACTIVITIES
             }
             val pkg = context.packageManager.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return false
-            pkg.packageName == context.packageName
+            if (pkg.packageName != context.packageName) return false
+            // Lapis 4: progres versi monoton — APK hasil unduhan harus lebih
+            // baru dari yang terpasang, kalau tidak update ditolak.
+            val remoteVersionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkg.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pkg.versionCode.toLong()
+            }
+            remoteVersionCode > BuildConfig.VERSION_CODE
         } catch (_: Exception) {
             false
         }

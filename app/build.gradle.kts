@@ -14,8 +14,8 @@ android {
         applicationId = "com.arbdevai.drxtool"
         minSdk = 30
         targetSdk = 36
-        versionCode = 12
-        versionName = "1.3.3"
+        versionCode = 13
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -119,7 +119,7 @@ android {
             val output = this as? com.android.build.gradle.internal.api.BaseVariantOutputImpl
             if (output != null) {
                 val abi = output.getFilter("ABI") ?: "universal"
-                val vName = variant.versionName ?: "1.3.3"
+                val vName = variant.versionName ?: "1.4.0"
                 val bType = variant.buildType.name
                 output.outputFileName = "DrxTool-v${vName}-${abi}-${bType}.apk"
             }

@@ -16,7 +16,8 @@ val QUICK_COMMANDS: List<Pair<String, String>> = listOf(
     "Baterai" to "dumpsys battery | grep -E 'level|status|temperature'",
     "Dinonaktifkan" to "pm list packages -d --user 0",
     "Uptime" to "uptime",
-    "Ruang kosong" to "df -h /data"
+    "Ruang kosong" to "df -h /data",
+    "Bootloader" to "reboot bootloader"
 )
 
 /** Hasil penerjemahan perintah yang diketik user di Terminal. */
@@ -72,6 +73,8 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
                         ResolvedCommand.Shell(inner, "dijalankan sebagai: $inner")
                     }
                 }
+                argLower == "reboot-bootloader" ->
+                    ResolvedCommand.Shell("reboot bootloader", "dijalankan sebagai: reboot bootloader")
                 argLower == "reboot" || argLower.startsWith("reboot ") ->
                     ResolvedCommand.Shell("reboot" + args.substring(6), "dijalankan sebagai: reboot${args.substring(6)}")
                 argLower.startsWith("install ") ->
@@ -104,6 +107,11 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
             val args = cmd.substring(8).trim()
             val argLower = args.lowercase()
             return when {
+                argLower == "reboot-bootloader" || argLower == "reboot fastboot" ->
+                    ResolvedCommand.Shell(
+                        "reboot bootloader",
+                        "dijalankan sebagai: reboot bootloader (fastboot tidak ada di HP; reboot bootloader untuk masuk mode fastboot)"
+                    )
                 argLower == "reboot" || argLower.startsWith("reboot ") ->
                     ResolvedCommand.Shell(
                         "reboot" + args.substring(6),
@@ -119,6 +127,9 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
                             "Untuk masuk mode fastboot: reboot bootloader."
                     )
             }
+        }
+        if (lower == "reboot-bootloader" || lower == "reboot fastboot") {
+            return ResolvedCommand.Shell("reboot bootloader")
         }
         if (lower == "su" || lower.startsWith("su ") || lower == "sudo" || lower.startsWith("sudo ")) {
             return ResolvedCommand.Message(

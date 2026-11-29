@@ -65,7 +65,7 @@ enum class PhoneBrand(
             "Kembali ke Pengaturan utama > Setelan Tambahan (Additional Settings) > Opsi Pengembang (Developer Options).",
             "Gulir ke bawah dan aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
         ),
-        tips = "⚠️ Wajib Xiaomi/POCO: Jika menu debloat butuh kontrol izin penuh, aktifkan juga 'Debugging USB' dan 'Debugging USB (Setelan Keamanan)' (perlu Akun Mi & kartu SIM terpasang)."
+        tips = "⚠️ Wajib Xiaomi/POCO: Jika menu debloat butuh kontrol izin penuh, aktifkan juga 'Debugging USB' dan 'Debugging USB (Setelan Keamanan)' (perlu Akun Mi & kartu SIM terpasang). Catatan keamanan: opsi 'Setelan Keamanan' itu memberi izin install aplikasi & pemberian izin via ADB — aktifkan hanya saat butuh, matikan lagi setelah selesai."
     ),
     SAMSUNG(
         title = "Samsung",
@@ -90,6 +90,17 @@ enum class PhoneBrand(
             "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
         ),
         tips = "💡 Pada ColorOS/Realme UI, jika tersedia opsi 'Nonaktifkan pemantauan izin', aktifkan agar eksekusi perintah ADB berjalan lancar."
+    ),
+    ONEPLUS(
+        title = "OnePlus",
+        osName = "OxygenOS",
+        steps = listOf(
+            "Buka Pengaturan (Settings) > Tentang Perangkat (About Device).",
+            "Ketuk 'Nomor Versi (Build Number)' sebanyak 7 kali hingga mode pengembang aktif.",
+            "Kembali ke Pengaturan > Sistem (System) > Opsi Pengembang.",
+            "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
+        ),
+        tips = "💡 Di OxygenOS, menu Opsi Pengembang kadang ada di Pengaturan > Sistem > Opsi Pengembang. Pastikan Wi-Fi sudah tersambung."
     ),
     VIVO(
         title = "Vivo / iQOO",
@@ -135,6 +146,17 @@ enum class PhoneBrand(
             "Aktifkan 'Debugging Nirkabel' atau 'Debugging USB'."
         ),
         tips = "💡 Jika opsi nirkabel tidak tersedia pada EMUI versi lama, gunakan kabel USB terlebih dahulu."
+    ),
+    STANDARD(
+        title = "Standar / Lainnya",
+        osName = "Android",
+        steps = listOf(
+            "Buka Pengaturan (Settings) > Tentang Ponsel (About Phone).",
+            "Ketuk 'Nomor Versi (Build Number)' sebanyak 7 kali hingga muncul 'Anda sekarang adalah seorang developer!'.",
+            "Kembali ke Pengaturan > Sistem (System) > Opsi Pengembang.",
+            "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
+        ),
+        tips = "💡 Kalau merk HP Anda tidak ada di daftar, pakai panduan standar ini — langkahnya sama di hampir semua Android 11+."
     )
 }
 
@@ -155,11 +177,13 @@ fun detectDeviceBrand(): PhoneBrand {
     return when {
         b.contains("xiaomi") || b.contains("redmi") || b.contains("poco") -> PhoneBrand.XIAOMI
         b.contains("samsung") -> PhoneBrand.SAMSUNG
-        b.contains("oppo") || b.contains("realme") || b.contains("oneplus") -> PhoneBrand.OPPO_REALME
+        b.contains("oneplus") -> PhoneBrand.ONEPLUS
+        b.contains("oppo") || b.contains("realme") -> PhoneBrand.OPPO_REALME
         b.contains("vivo") || b.contains("iqoo") -> PhoneBrand.VIVO
         b.contains("infinix") || b.contains("tecno") || b.contains("itel") || b.contains("transsion") -> PhoneBrand.TRANSSION
         b.contains("huawei") || b.contains("honor") -> PhoneBrand.HUAWEI
-        else -> PhoneBrand.PIXEL_STOCK
+        b.contains("google") || b.contains("pixel") || b.contains("motorola") -> PhoneBrand.PIXEL_STOCK
+        else -> PhoneBrand.STANDARD
     }
 }
 
