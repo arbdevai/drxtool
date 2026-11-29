@@ -324,3 +324,19 @@
   (berlaku sampai 2026-12-01 15:41 WIB). Isi: navbar transparan +
   sembunyi saat keyboard, Terminal menerjemahkan adb/fastboot,
   Snackbar modern (gelap, rounded 20dp, aksi volt).
+
+## In-App Updater: HTTP 404 "Gagal mengambil data rilis" (2026-11-29)
+- Penyebab: repo GitHub belum pernah mempublikasikan rilis sama sekali, jadi
+  `GET /repos/arbdevai/drxtool/releases/latest` mengembalikan 404. `UpdateManager`
+  memperlakukan semua non-2xx sebagai `UpdateState.Error`, sehingga kartu merah
+  "Gagal Memperbarui" muncul padahal bukan error jaringan/aplikasi.
+- Perbaikan (UpdateManager.kt): respons 404 dipetakan ke `UpdateState.UpToDate`
+  ("Belum ada rilis di GitHub"), bukan Error. Rilis pertama baru ada setelah
+  merge ke main dengan commit `Release vX.Y.Z` (workflow baru publish tagged release).
+- Sekalian diperbaiki sesuai referensi skill `in_app_updater.md`: pemilihan asset
+  APK mengikuti ABI perangkat (`Build.SUPPORTED_ABIS[0]`, fallback universal,
+  terakhir APK pertama) dan `isApkValid` sekarang memeriksa lapis 4 —
+  `remoteVersionCode > BuildConfig.VERSION_CODE`.
+- Catatan: build debug (`com.arbdevai.drxtool.debug`) tidak bisa di-update
+  in-app ke APK rilis (`com.arbdevai.drxtool`) karena nama package berbeda —
+  `isApkValid` menolaknya. Updater in-app hanya untuk jalur rilis ke rilis.
