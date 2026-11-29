@@ -4,7 +4,6 @@ import android.content.Context
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -147,7 +146,7 @@ class AdbRepository(private val context: Context) {
         DrxLogger.d("ADB", "shell: $command")
         try {
             val stream = manager.openStream("shell:$command")
-            val output = try {
+            val output: String? = try {
                 val input = stream.openInputStream()
                 val buffer = ByteArrayOutputStream()
                 val chunk = ByteArray(4096)
@@ -169,19 +168,24 @@ class AdbRepository(private val context: Context) {
                 // pembatalan coroutine — timeout 30 detik tidak pernah
                 // menembak, load() menggantung selamanya dan layar Debloat
                 // kosong. Kalau timeout, tutup stream: read() langsung lepas
-                // dengan IOException dan job selesai.
+                // dengan IOException dan job selesai. Timeout dikembalikan
+                // sebagai AdbOutcome gagal (bukan dilempar), supaya tidak
+                // perlu mengonstruksi TimeoutCancellationException.
                 val result = withTimeoutOrNull(timeoutMillis) { readJob.await() }
                 if (result == null) {
                     try { stream.close() } catch (_: Exception) { }
                     withTimeoutOrNull(5_000) { readJob.join() }
-                    // Konstruktor TimeoutCancellationException(message)
-                    // bersifat internal di kotlinx.coroutines — pakai
-                    // konstruktor tanpa argumen; pesannya diisi di catch.
-                    throw TimeoutCancellationException()
+                    null
+                } else {
+                    result
                 }
-                result
             } finally {
                 try { stream.close() } catch (_: Exception) { }
+            }
+            if (output == null) {
+                val msg = "Eksekusi gagal: timeout ${timeoutMillis / 1000} detik"
+                DrxLogger.e("ADB", "$msg (cmd=$command)")
+                return@withContext AdbOutcome(false, msg)
             }
             lastOutput = output
             if (output.length > 300) {
@@ -192,15 +196,9 @@ class AdbRepository(private val context: Context) {
                 DrxLogger.d("ADB", "shell ok (tanpa output)")
             }
             AdbOutcome(true, output)
-        } catch (t: TimeoutCancellationException) {
-            // Timeout memang sengaja dijadikan error yang terlihat user
-            // (bukan hang), tapi CancellationException lain (mis. scope
-            // dibatalkan saat layar ditinggalkan) harus diteruskan, bukan
-            // ditelan jadi AdbOutcome gagal.
-            val msg = "Eksekusi gagal: timeout ${timeoutMillis / 1000} detik"
-            DrxLogger.e("ADB", "$msg (cmd=$command)")
-            AdbOutcome(false, msg)
         } catch (t: CancellationException) {
+            // Scope dibatalkan (mis. layar ditinggalkan) harus diteruskan,
+            // bukan ditelan jadi AdbOutcome gagal.
             throw t
         } catch (t: Throwable) {
             val msg = "Eksekusi gagal: ${t.message ?: t.javaClass.simpleName}"
