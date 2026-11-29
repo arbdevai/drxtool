@@ -10,6 +10,9 @@ import com.arbdevai.drxtool.adb.AdbStatus
 import com.arbdevai.drxtool.adb.DiscoveredPairing
 import com.arbdevai.drxtool.adb.PairingDiscovery
 import com.arbdevai.drxtool.adb.PairingNotificationManager
+import com.arbdevai.drxtool.data.ConnectPrefs
+import com.arbdevai.drxtool.data.SavedConnect
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -24,6 +27,9 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
     private val discovery = PairingDiscovery(application.applicationContext)
     val discoveredPairing: StateFlow<DiscoveredPairing?> = discovery.discovered
+    private val connectPrefs = ConnectPrefs(application.applicationContext)
+    /** Host & port terakhir yang dipakai — form Koneksi terisi otomatis. */
+    val savedConnect: Flow<SavedConnect> = connectPrefs.saved
 
     init {
         viewModelScope.launch {
@@ -70,6 +76,7 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
     fun pair(host: String, port: Int, code: String) {
         viewModelScope.launch {
             _busy.value = true
+            connectPrefs.savePair(host, port)
             DrxLogger.i("ADB", "Pair ditekan: $host:$port")
             var result = adb.pair(host, port, code)
             if (!result.success && host != "127.0.0.1") {
@@ -98,6 +105,7 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
     fun connectManual(host: String, port: Int) {
         viewModelScope.launch {
             _busy.value = true
+            connectPrefs.saveConnect(host, port)
             val result = adb.connectManual(host, port)
             _lastResult.value = result.output
             _busy.value = false

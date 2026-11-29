@@ -89,10 +89,10 @@ class PackageViewModel(application: Application) : AndroidViewModel(application)
                     if (adb.isLoopbackConnection()) {
                         // Perangkat yang terhubung adalah perangkat ini sendiri:
                         // label + versi dari PackageManager lokal, set
-                        // uninstalled-user-0 dari ADB.
+                        // uninstalled-user-0 beserta path APK-nya dari ADB.
                         _remoteHost.value = null
-                        val uninstalled = adb.listPackagesUninstalledUser0()
-                        _packages.value = PackageRepository.load(pm, uninstalled)
+                        val uninstalledDetails = adb.listUninstalledUser0Details()
+                        _packages.value = PackageRepository.load(pm, uninstalledDetails.keys, uninstalledDetails)
                     } else {
                         // Perangkat lain: semua data dari shell ADB perangkat itu.
                         _remoteHost.value = adb.connectedHost
@@ -140,6 +140,15 @@ class PackageViewModel(application: Application) : AndroidViewModel(application)
 
     fun runAction(pkg: AppPackage, action: DebloatAction) {
         viewModelScope.launch {
+            // DO_NOT_REMOVE ditegakkan di lapisan ViewModel juga, bukan cuma
+            // di UI: Terminal tetap shell mentah (by design), tapi aksi dari
+            // layar Debloat untuk paket kritis tidak pernah sampai ke ADB.
+            if (pkg.isProtected &&
+                (action == DebloatAction.UNINSTALL || action == DebloatAction.DISABLE)
+            ) {
+                _message.value = "${pkg.label} adalah paket sistem kritis, aksi diblokir."
+                return@launch
+            }
             _busyPackage.value = pkg.packageName
             val actionLabel = when (action) {
                 DebloatAction.UNINSTALL -> "uninstall --user 0"
@@ -156,7 +165,7 @@ class PackageViewModel(application: Application) : AndroidViewModel(application)
             _message.value = if (result.success) {
                 "$actionLabel ${pkg.packageName}: berhasil."
             } else {
-                "$actionLabel ${pkg.packageName}: gagal. ${result.output}"
+                "$actionLabel ${pkg.packageName}: gagal. ${friendlyError(action, result.output)}"
             }
             if (result.success) {
                 com.arbdevai.drxtool.adb.DrxLogger.i("Debloat", "$actionLabel ${pkg.packageName}: berhasil.")
@@ -187,5 +196,16 @@ class PackageViewModel(application: Application) : AndroidViewModel(application)
             )
             _busyPackage.value = null
         }
+    }
+
+    /** Terjemahkan error mentah shell ke bahasa yang dimengerti user.
+     *  install-existing hanya bekerja kalau paket masih ada sebagai
+     *  "uninstalled for user 0" — kalau sudah tidak ada di sistem, pesannya
+     *  begitu, bukan teks exception Java. */
+    private fun friendlyError(action: DebloatAction, output: String): String {
+        if (action == DebloatAction.RESTORE && "NameNotFoundException" in output) {
+            return "Paket sudah tidak ada di sistem, tidak bisa di-restore."
+        }
+        return output.take(300)
     }
 }

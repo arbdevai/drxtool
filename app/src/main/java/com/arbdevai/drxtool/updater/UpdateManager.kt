@@ -7,12 +7,16 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
 import com.arbdevai.drxtool.BuildConfig
 import com.arbdevai.drxtool.adb.DrxLogger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -21,6 +25,8 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
+
+private val Context.updaterDataStore by preferencesDataStore(name = "drxtool_updater")
 
 @Serializable
 private data class GithubAsset(
@@ -57,22 +63,7 @@ class UpdateManager(private val context: Context) {
     companion object {
         private const val GITHUB_REPO = "arbdevai/drxtool"
         private const val RELEASE_API_URL = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
-    }
-
-    /**
-     * Membandingkan SemVer numerik (mis. "1.3.3" vs "1.3.2").
-     * Mengembalikan nilai positif jika v1 > v2, negatif jika v1 < v2, 0 jika sama.
-     */
-    private fun compareSemVer(v1: String, v2: String): Int {
-        val parts1 = v1.removePrefix("v").split('.').mapNotNull { it.toIntOrNull() }
-        val parts2 = v2.removePrefix("v").split('.').mapNotNull { it.toIntOrNull() }
-        val maxLen = maxOf(parts1.size, parts2.size)
-        for (i in 0 until maxLen) {
-            val num1 = parts1.getOrElse(i) { 0 }
-            val num2 = parts2.getOrElse(i) { 0 }
-            if (num1 != num2) return num1.compareTo(num2)
-        }
-        return 0
+        private val PENDING_APK_PATH_KEY = stringPreferencesKey("pending_apk_path")
     }
 
     suspend fun checkForUpdates() = withContext(Dispatchers.IO) {
@@ -198,12 +189,37 @@ class UpdateManager(private val context: Context) {
                 return@withContext
             }
 
+            // Simpan path APK yang sudah terverifikasi supaya tidak jadi
+            // yatim kalau proses mati sebelum install: restorePendingInstall()
+            // memulihkan state ReadyToInstall saat aplikasi dibuka lagi.
+            context.updaterDataStore.edit { prefs ->
+                prefs[PENDING_APK_PATH_KEY] = finalApkFile.absolutePath
+            }
             _state.value = UpdateState.ReadyToInstall(finalApkFile)
             DrxLogger.i("Updater", "Unduhan selesai dan lolos verifikasi integritas.")
         } catch (e: Exception) {
             if (partFile.exists()) partFile.delete()
             DrxLogger.e("Updater", "Unduhan gagal: ${e.message}")
             _state.value = UpdateState.Error("Unduhan gagal: ${e.message}")
+        }
+    }
+
+    /** Pulihkan APK yang sudah terunduh & terverifikasi tapi belum sempat
+     *  dipasang (proses mati setelah download). Dipanggil sekali saat
+     *  aplikasi start. Kalau file sudah tidak ada / tidak valid lagi, kunci
+     *  dibersihkan dan state tetap Idle. */
+    suspend fun restorePendingInstall() = withContext(Dispatchers.IO) {
+        try {
+            val savedPath = context.updaterDataStore.data.first()[PENDING_APK_PATH_KEY]
+                ?: return@withContext
+            val file = File(savedPath)
+            if (file.exists() && isApkValid(file)) {
+                _state.value = UpdateState.ReadyToInstall(file)
+                DrxLogger.i("Updater", "APK unduhan sebelumnya dipulihkan, siap dipasang.")
+            } else {
+                context.updaterDataStore.edit { prefs -> prefs.remove(PENDING_APK_PATH_KEY) }
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -284,4 +300,26 @@ class UpdateManager(private val context: Context) {
     fun resetState() {
         _state.value = UpdateState.Idle
     }
+
+    /** Hapus jejak APK tertunda (mis. setelah install selesai / dibatalkan
+     *  user secara eksplisit). Dipanggil dari HomeScreen setelah install. */
+    suspend fun clearPendingInstall() {
+        context.updaterDataStore.edit { prefs -> prefs.remove(PENDING_APK_PATH_KEY) }
+    }
+}
+
+/**
+ * Membandingkan SemVer numerik (mis. "1.3.3" vs "1.3.2").
+ * Mengembalikan nilai positif jika v1 > v2, negatif jika v1 < v2, 0 jika sama.
+ */
+internal fun compareSemVer(v1: String, v2: String): Int {
+    val parts1 = v1.removePrefix("v").split('.').mapNotNull { it.toIntOrNull() }
+    val parts2 = v2.removePrefix("v").split('.').mapNotNull { it.toIntOrNull() }
+    val maxLen = maxOf(parts1.size, parts2.size)
+    for (i in 0 until maxLen) {
+        val num1 = parts1.getOrElse(i) { 0 }
+        val num2 = parts2.getOrElse(i) { 0 }
+        if (num1 != num2) return num1.compareTo(num2)
+    }
+    return 0
 }

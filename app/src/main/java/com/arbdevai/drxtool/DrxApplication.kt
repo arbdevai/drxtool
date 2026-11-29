@@ -11,6 +11,10 @@ import org.conscrypt.Conscrypt
 class DrxApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // DrxLogger.init HARUS pertama: installCrashHandler + capturePreviousExit
+        // menulis ke DrxLogger, dan dulu crash handler dipasang sebelum logger
+        // siap sehingga crash pertama tidak pernah tercatat.
+        DrxLogger.init(this)
         installCrashHandler()
         // Conscrypt bundel sebagai provider TLS posisi 1: libadb butuh
         // org.conscrypt.Conscrypt.exportKeyingMaterial untuk SPAKE2 saat
@@ -20,7 +24,6 @@ class DrxApplication : Application() {
         } catch (_: Exception) {
         }
         DrxContainer.init(this)
-        DrxLogger.init(this)
         capturePreviousExit()
         try {
             val info = packageManager.getPackageInfo(packageName, 0)

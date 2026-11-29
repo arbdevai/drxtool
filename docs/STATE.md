@@ -369,3 +369,51 @@
 - Fallback rename APK di workflow sempat hardcode v1.3.3 — sekarang baca
   versionName dari app/build.gradle.kts secara dinamis.
 - Emoji 📌 di OtherDevicePairingSheet dihapus (skill: nol emoji di UI).
+
+## v1.4.2 — Perbaikan hasil audit v1.4.0 (2026-11-30)
+- Audit read-only v1.4.0 (2026-11-30): verdict cukup sustain untuk pemakaian
+  sendiri, belum untuk publik. Semua temuan P1/P2/P3 diperbaiki di rilis ini,
+  kecuali refactor Domain layer penuh (ditunda — penegakan DO_NOT_REMOVE
+  dipindah ke ViewModel sebagai defense-in-depth, Terminal tetap shell mentah
+  by design).
+- P1: "Reset Kunci" sekarang benar-benar merotasi kunci dalam sesi yang sama
+  (DrxAdbConnectionManager: lazy val diganti cache @Volatile yang
+  di-invalidasi resetKeys()).
+- P2: allowBackup=false (kunci privat ADB tidak ikut backup), rotasi file log
+  (max 256 KB / 500 baris, dipotong saat init + saat append), katalog bloat
+  45 -> ~140 entri (Google/Samsung/Xiaomi/Oppo/Vivo/Realme + DO_NOT_REMOVE
+  launcher Pixel/One UI/MIUI/Launcher3), scrollback Terminal (riwayat 50
+  entri + tombol Salin per entri), kartu panduan refresh saat ON_RESUME,
+  8 dependensi mati dihapus + R8 aktif (minify + shrinkResources, keep-rule
+  di proguard-rules.pro), unit test pertama (8 file, ~45 test) + job
+  unit-tests (gate build) & lint (continue-on-error) di CI.
+- P3: cache ikon LRU (max 100), runShell meneruskan CancellationException
+  (timeout 30 detik tetap jadi error terlihat), paket uninstalled dilabeli
+  katalog/prettyLabel + isSystem dari path APK (listUninstalledUser0Details),
+  DO_NOT_REMOVE ditegakkan di PackageViewModel, pesan restore
+  NameNotFoundException diterjemahkan, listPackages* melempar exception
+  (bukan set/list kosong diam-diam), status baterai 3 = "Dipakai",
+  versionFromSdk sampai 37 (Android 17), dialog pairing + island message
+  bertahan saat rotasi (onSaveInstanceState / rememberSaveable), warna
+  Dynamic Island netral 0xFF1E1E1E, usesCleartextTraffic dihapus, History
+  pakai Mutex + decode gagal dilog (bukan wipe diam-diam), izin notifikasi
+  hanya diminta sekali dari dialog Home, APK unduhan dipulihkan setelah
+  proses mati (UpdateManager.restorePendingInstall via DataStore),
+  validasi IPv4 + state sheet di-hoist ke ConnectScreen, dialog izin
+  notifikasi tidak lagi menjanjikan notifikasi progres unduhan, host/port
+  terakhir disimpan di DataStore (ConnectPrefs) dan terisi otomatis,
+  UpdateCard pakai Locale.US + elipsis "…" saat catatan dipotong, kode
+  pairing tidak lagi ditulis ke log, PairingDiscovery hanya menghapus
+  layanan yang hilang (bukan semua), crash handler dipasang setelah
+  DrxLogger.init, connectedHost/lastOutput @Volatile,
+  listPackagesRemote/Uninstalled dijalankan paralel (async), dead code
+  StepRow/VoltDim/param darkTheme dihapus.
+- PRD diperbarui: BouncyCastle -> SpongyCastle, "port terakhir" sekarang
+  benar-benar disimpan (ConnectPrefs), daftar paket perangkat lain lewat
+  listPackagesRemote, arsitektur ditulis apa adanya (Data + UI, belum ada
+  Domain layer), Room tetap backlog.
+- Versi: 1.4.2 / versionCode 15.
+- CATATAN PENTING: R8 pertama kali aktif di build rilis — wajib smoke test
+  di HP sebelum percaya: pairing, auto-connect, debloat (uninstall/restore),
+  Terminal, dan in-app updater. Kalau ada yang aneh (crash/NoClassDefFound),
+  kemungkinan besar keep-rule kurang — tambah di proguard-rules.pro.

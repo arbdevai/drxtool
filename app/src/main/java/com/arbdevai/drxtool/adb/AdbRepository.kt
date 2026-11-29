@@ -3,7 +3,11 @@ package com.arbdevai.drxtool.adb
 import android.content.Context
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -38,9 +42,11 @@ class AdbRepository(private val context: Context) {
     private val manager = DrxAdbConnectionManager(context)
     private val _status = MutableStateFlow<AdbStatus>(AdbStatus.Disconnected)
     val status: StateFlow<AdbStatus> = _status.asStateFlow()
+    @Volatile
     var lastOutput: String = ""
         private set
     /** Host perangkat yang sedang terhubung (null kalau belum connect). */
+    @Volatile
     var connectedHost: String? = null
         private set
 
@@ -172,6 +178,16 @@ class AdbRepository(private val context: Context) {
                 DrxLogger.d("ADB", "shell ok (tanpa output)")
             }
             AdbOutcome(true, output)
+        } catch (t: TimeoutCancellationException) {
+            // Timeout 30 detik memang sengaja dijadikan error yang terlihat
+            // user (bukan hang), tapi CancellationException lain (mis. scope
+            // dibatalkan saat layar ditinggalkan) harus diteruskan, bukan
+            // ditelan jadi AdbOutcome gagal.
+            val msg = "Eksekusi gagal: timeout 30 detik"
+            DrxLogger.e("ADB", "$msg (cmd=$command)")
+            AdbOutcome(false, msg)
+        } catch (t: CancellationException) {
+            throw t
         } catch (t: Throwable) {
             val msg = "Eksekusi gagal: ${t.message ?: t.javaClass.simpleName}"
             DrxLogger.e("ADB", "$msg (cmd=$command)")
@@ -208,47 +224,41 @@ class AdbRepository(private val context: Context) {
         return execOut.copy(success = execOut.success && ok)
     }
 
-    suspend fun listPackagesUninstalledUser0(): Set<String> {
+    suspend fun listPackagesUninstalledUser0(): Set<String> =
+        listUninstalledUser0Details().keys
+
+    /** Paket yang di-uninstall untuk user 0 beserta path APK-nya (dari
+     *  `pm list packages -f -u`). Path dipakai layar Debloat untuk label &
+     *  isSystem tanpa menebak. Tiga pemanggilan shell dijalankan paralel.
+     *
+     *  Gagal memuat daftar paket adalah error (lempar exception), bukan set
+     *  kosong: set kosong yang diam-diam akan menempel label "Di-uninstall"
+     *  yang salah dan menyembunyikan kegagalan koneksi. */
+    suspend fun listUninstalledUser0Details(): Map<String, String> = withContext(Dispatchers.IO) {
+        val (allOut, installedOut, pathsOut) = coroutineScope {
+            val allDeferred = async { runShell("pm list packages -u --user 0") }
+            val installedDeferred = async { runShell("pm list packages --user 0") }
+            val pathsDeferred = async { runShell("pm list packages -f -u --user 0") }
+            Triple(allDeferred.await(), installedDeferred.await(), pathsDeferred.await())
+        }
+        if (!allOut.success) throw IllegalStateException("Gagal memuat daftar paket: ${allOut.output.take(200)}")
+        if (!installedOut.success) throw IllegalStateException("Gagal memuat daftar paket terpasang: ${installedOut.output.take(200)}")
+        if (!pathsOut.success) throw IllegalStateException("Gagal memuat path APK: ${pathsOut.output.take(200)}")
         // `pm list packages -u` artinya SERTAKAN yang di-uninstall, bukan
-        // HANYA yang di-uninstall. Versi lama mengembalikan semua 264 paket
-        // apa adanya, jadi semua baris ketempel "Di-uninstall" padahal
-        // terpasang. Yang benar: selisih daftar -u dengan daftar terpasang
-        // biasa — logika yang sama dengan listPackagesRemote().
-        val allOut = runShell("pm list packages -u --user 0")
-        if (!allOut.success) return emptySet()
-        val installedOut = runShell("pm list packages --user 0")
+        // HANYA yang di-uninstall. Yang benar: selisih daftar -u dengan
+        // daftar terpasang biasa — logika yang sama dengan listPackagesRemote().
         val all = parsePackageNames(allOut.output)
         val installed = parsePackageNames(installedOut.output)
-        return all - installed
+        val paths = parsePackagePaths(pathsOut.output)
+        (all - installed).associateWith { paths[it] ?: "" }
     }
 
     suspend fun listPackagesDisabled(): Set<String> {
         val execOut = runShell("pm list packages -d --user 0")
-        if (!execOut.success) return emptySet()
+        if (!execOut.success) throw IllegalStateException("Gagal memuat daftar paket nonaktif: ${execOut.output.take(200)}")
         return execOut.output.lines()
             .mapNotNull { it.removePrefix("package:").trim().takeIf { line -> line.isNotEmpty() } }
             .toSet()
-    }
-
-    private fun parsePackageNames(output: String): Set<String> {
-        return output.lines()
-            .mapNotNull { line ->
-                val value = line.removePrefix("package:").trim()
-                if (value.isEmpty()) null else value.substringAfterLast('=').trim()
-            }
-            .toSet()
-    }
-
-    private fun parsePackagePaths(output: String): Map<String, String> {
-        val result = mutableMapOf<String, String>()
-        for (line in output.lines()) {
-            val value = line.removePrefix("package:").trim()
-            if (value.isEmpty() || '=' !in value) continue
-            val path = value.substringBeforeLast('=')
-            val name = value.substringAfterLast('=').trim()
-            if (name.isNotEmpty()) result[name] = path
-        }
-        return result
     }
 
     private suspend fun fetchApkSizes(paths: List<String>): Map<String, Long> {
@@ -275,11 +285,19 @@ class AdbRepository(private val context: Context) {
      * yang dirapikan di lapisan ViewModel.
      */
     suspend fun listPackagesRemote(): List<AdbPackageInfo> = withContext(Dispatchers.IO) {
-        val allOut = runShell("pm list packages -u --user 0")
-        if (!allOut.success) return@withContext emptyList()
-        val installedOut = runShell("pm list packages --user 0")
-        val disabledOut = runShell("pm list packages -d --user 0")
-        val pathsOut = runShell("pm list packages -f -u --user 0")
+        // Empat pemanggilan shell dijalankan paralel (dulu berurutan, ~4x
+        // round-trip). Gagal memuat adalah error, bukan daftar kosong.
+        val (allOut, installedOut, disabledOut, pathsOut) = coroutineScope {
+            val allDeferred = async { runShell("pm list packages -u --user 0") }
+            val installedDeferred = async { runShell("pm list packages --user 0") }
+            val disabledDeferred = async { runShell("pm list packages -d --user 0") }
+            val pathsDeferred = async { runShell("pm list packages -f -u --user 0") }
+            listOf(allDeferred, installedDeferred, disabledDeferred, pathsDeferred).map { it.await() }
+        }
+        if (!allOut.success) throw IllegalStateException("Gagal memuat daftar paket: ${allOut.output.take(200)}")
+        if (!installedOut.success) throw IllegalStateException("Gagal memuat daftar paket terpasang: ${installedOut.output.take(200)}")
+        if (!disabledOut.success) throw IllegalStateException("Gagal memuat daftar paket nonaktif: ${disabledOut.output.take(200)}")
+        if (!pathsOut.success) throw IllegalStateException("Gagal memuat path APK: ${pathsOut.output.take(200)}")
         val all = parsePackageNames(allOut.output)
         val installed = parsePackageNames(installedOut.output)
         val disabled = parsePackageNames(disabledOut.output)
@@ -290,16 +308,43 @@ class AdbRepository(private val context: Context) {
             AdbPackageInfo(
                 packageName = name,
                 apkPath = path,
-                isSystem = path.startsWith("/system/") ||
-                    path.startsWith("/product/") ||
-                    path.startsWith("/vendor/") ||
-                    path.startsWith("/system_ext/") ||
-                    path.startsWith("/apex/") ||
-                    path.startsWith("/oem/"),
+                isSystem = isSystemApkPath(path),
                 isEnabled = name !in disabled,
                 isUninstalledUser0 = name !in installed,
                 apkSizeBytes = sizes[path] ?: 0L
             )
         }
     }
+}
+
+/** True kalau path APK berada di partisi sistem (bukan /data/app). */
+internal fun isSystemApkPath(path: String): Boolean =
+    path.startsWith("/system/") ||
+        path.startsWith("/product/") ||
+        path.startsWith("/vendor/") ||
+        path.startsWith("/system_ext/") ||
+        path.startsWith("/apex/") ||
+        path.startsWith("/oem/")
+
+/** Parse output `pm list packages` menjadi set nama paket. */
+internal fun parsePackageNames(output: String): Set<String> {
+    return output.lines()
+        .mapNotNull { line ->
+            val value = line.removePrefix("package:").trim()
+            if (value.isEmpty()) null else value.substringAfterLast('=').trim()
+        }
+        .toSet()
+}
+
+/** Parse output `pm list packages -f` menjadi map nama paket -> path APK. */
+internal fun parsePackagePaths(output: String): Map<String, String> {
+    val result = mutableMapOf<String, String>()
+    for (line in output.lines()) {
+        val value = line.removePrefix("package:").trim()
+        if (value.isEmpty() || '=' !in value) continue
+        val path = value.substringBeforeLast('=')
+        val name = value.substringAfterLast('=').trim()
+        if (name.isNotEmpty()) result[name] = path
+    }
+    return result
 }

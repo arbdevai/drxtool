@@ -11,7 +11,6 @@ import androidx.compose.ui.unit.dp
 /** Aksen volt dari konsep referensi: dipakai hemat, hanya untuk aksi utama,
  *  status aktif, dan kartu hero. Background tetap netral murni (R=G=B). */
 val Volt = Color(0xFFC6F135)
-val VoltDim = Color(0xFF9DBE2B)
 
 private val DarkColors = darkColorScheme(
     primary = Volt,
@@ -45,7 +44,7 @@ private val DrxShapes = Shapes(
 )
 
 @Composable
-fun DrxTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
+fun DrxTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = DarkColors,
         shapes = DrxShapes,

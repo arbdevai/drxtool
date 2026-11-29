@@ -41,6 +41,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -257,7 +259,14 @@ fun DeveloperOptionsGuideCard(
     initiallyExpanded: Boolean = false
 ) {
     val context = LocalContext.current
-    val isDevEnabled = remember { isDeveloperOptionsEnabled(context) }
+    // Dibaca ulang tiap kali layar kembali ke depan: user biasanya menekan
+    // tombol "Buka Pengaturan", menyalakan Opsi Pengembang di Settings, lalu
+    // kembali — dulu kartu tetap menunjukkan "belum aktif" karena nilai
+    // ini cuma dibaca sekali saat komposisi pertama.
+    var isDevEnabled by remember { mutableStateOf(isDeveloperOptionsEnabled(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        isDevEnabled = isDeveloperOptionsEnabled(context)
+    }
     val detectedBrand = remember { detectDeviceBrand() }
     var selectedBrand by rememberSaveable { mutableStateOf(detectedBrand) }
     var expanded by rememberSaveable { mutableStateOf(!isDevEnabled || initiallyExpanded) }

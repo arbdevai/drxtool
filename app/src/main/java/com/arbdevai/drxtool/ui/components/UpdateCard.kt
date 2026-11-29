@@ -41,6 +41,7 @@ import com.arbdevai.drxtool.BuildConfig
 import com.arbdevai.drxtool.ui.theme.Volt
 import com.arbdevai.drxtool.updater.UpdateState
 import java.io.File
+import java.util.Locale
 
 @Composable
 fun UpdateCard(
@@ -169,7 +170,7 @@ fun UpdateCard(
                                 )
                                 val sizeMb = state.assetSize / (1024f * 1024f)
                                 Text(
-                                    "Ukuran: %.1f MB • Saat ini: v%s".format(sizeMb, BuildConfig.VERSION_NAME),
+                                    String.format(Locale.US, "Ukuran: %.1f MB • Saat ini: v%s", sizeMb, BuildConfig.VERSION_NAME),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -185,7 +186,7 @@ fun UpdateCard(
                                 )
                             ) {
                                 Text(
-                                    state.releaseNotes.take(240),
+                                    if (state.releaseNotes.length > 240) state.releaseNotes.take(240) + "…" else state.releaseNotes,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(10.dp)
@@ -245,7 +246,7 @@ fun UpdateCard(
                         val downloadedMb = state.downloadedBytes / (1024f * 1024f)
                         val totalMb = state.totalBytes / (1024f * 1024f)
                         Text(
-                            "%.1f MB / %.1f MB".format(downloadedMb, totalMb),
+                            String.format(Locale.US, "%.1f MB / %.1f MB", downloadedMb, totalMb),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

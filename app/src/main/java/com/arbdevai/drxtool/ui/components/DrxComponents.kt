@@ -71,13 +71,24 @@ private fun drawableToBitmap(drawable: Drawable): Bitmap {
     return bitmap
 }
 
+/** Cache ikon (max 100, LRU) supaya scroll daftar tidak memuat ulang ikon
+ *  dari PackageManager tiap recomposition — dulu tiap baris panggil
+ *  getApplicationIcon() lagi dan ikon berkedip saat scroll. */
+private val iconCache = object : LinkedHashMap<String, ImageBitmap?>(100, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap?>): Boolean =
+        size > 100
+}
+
 /** Ikon aplikasi asli dari PackageManager, dimuat malas per baris yang terlihat.
  *  Fallback ke ikon generik kalau paket sudah tidak ada (mis. di-uninstall user 0). */
 @Composable
 fun AppIcon(packageName: String, modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var bitmap by remember(packageName) { mutableStateOf<ImageBitmap?>(null) }
+    var bitmap by remember(packageName) {
+        mutableStateOf(synchronized(iconCache) { iconCache[packageName] })
+    }
     LaunchedEffect(packageName) {
+        if (bitmap != null) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
             try {
                 val drawable = context.packageManager.getApplicationIcon(packageName)
@@ -86,6 +97,7 @@ fun AppIcon(packageName: String, modifier: Modifier = Modifier) {
                 null
             }
         }
+        synchronized(iconCache) { iconCache[packageName] = loaded }
         bitmap = loaded
     }
     Box(
@@ -199,44 +211,6 @@ fun ConnectPrompt(onOpenConnect: () -> Unit) {
     }
 }
 
-/** Satu langkah bernomor di layar Koneksi. */
-@Composable
-fun StepRow(number: Int, text: String) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainer
-        )
-    ) {
-        Row(
-            modifier = Modifier.padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .background(Volt),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    number.toString(),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = MaterialTheme.colorScheme.onPrimary
-                )
-            }
-            Text(
-                text,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 12.dp)
-            )
-        }
-    }
-}
-
 /**
  * Notifikasi melayang gaya Dynamic Island di bagian atas layar.
  * Jelas terlihat, elegan, tidak tertutup navbar bawah atau keyboard.
@@ -272,7 +246,8 @@ fun DynamicIslandNotification(
                     .clip(RoundedCornerShape(32.dp))
                     .clickable { onDismiss() },
                 shape = RoundedCornerShape(32.dp),
-                color = Color(0xFF161B22),
+                // Netral murni (R=G=B) sesuai skill — bukan biru-hitam 0xFF161B22.
+                color = Color(0xFF1E1E1E),
                 border = BorderStroke(1.2.dp, Volt.copy(alpha = 0.8f)),
                 shadowElevation = 10.dp
             ) {
@@ -291,7 +266,7 @@ fun DynamicIslandNotification(
                         text = message,
                         style = MaterialTheme.typography.bodyMedium,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFFF0F6FC),
+                        color = Color(0xFFFFFFFF),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )

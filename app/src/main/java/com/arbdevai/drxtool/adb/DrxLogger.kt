@@ -34,6 +34,8 @@ data class LogEntry(
  */
 object DrxLogger {
     private const val MAX_ENTRIES = 500
+    /** File dipotong ke 500 baris terakhir kalau sudah melebihi ukuran ini. */
+    private const val MAX_FILE_BYTES = 256 * 1024L
     private val _entries = MutableStateFlow<List<LogEntry>>(emptyList())
     val entries: StateFlow<List<LogEntry>> = _entries.asStateFlow()
     private var logFile: File? = null
@@ -50,7 +52,13 @@ object DrxLogger {
             // timestamp unik, karena LazyColumn memakai timestamp sebagai key
             // — timestamp 0 yang sama untuk semua baris akan melempar
             // IllegalArgumentException dan membuat layar Log ikut crash.
-            val lines = file.readLines().takeLast(MAX_ENTRIES)
+            val allLines = file.readLines()
+            val lines = allLines.takeLast(MAX_ENTRIES)
+            if (lines.size < allLines.size) {
+                // File lama sudah kepanjangan: potong ke 500 baris terakhir
+                // supaya startup berikutnya tidak makin lambat.
+                file.writeText(lines.joinToString("\n") + "\n")
+            }
             if (lines.isNotEmpty()) {
                 val now = System.currentTimeMillis()
                 _entries.value = lines.mapIndexed { index, line ->
@@ -64,9 +72,17 @@ object DrxLogger {
     fun log(level: String, tag: String, message: String) {
         val entry = LogEntry(System.currentTimeMillis(), level, tag, message)
         _entries.value = (_entries.value + entry).takeLast(MAX_ENTRIES)
-        try {
-            logFile?.appendText(entry.format() + "\n")
-        } catch (_: Exception) {
+        synchronized(this) {
+            try {
+                logFile?.let { file ->
+                    if (file.length() > MAX_FILE_BYTES) {
+                        file.writeText(_entries.value.joinToString("\n") { it.format() } + "\n")
+                    } else {
+                        file.appendText(entry.format() + "\n")
+                    }
+                }
+            } catch (_: Exception) {
+            }
         }
     }
 

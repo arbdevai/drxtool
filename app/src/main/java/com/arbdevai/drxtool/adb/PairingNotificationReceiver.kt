@@ -32,7 +32,8 @@ class PairingNotificationReceiver : BroadcastReceiver() {
                 CoroutineScope(Dispatchers.IO).launch {
                     try {
                         PairingNotificationManager.showPairingInProgress(appContext)
-                        DrxLogger.i("PairingNotif", "Pairing dari notifikasi ke $host:$port dengan kode $code")
+                        // Kode pairing TIDAK ditulis ke log (PRD: kode tidak disimpan).
+                        DrxLogger.i("PairingNotif", "Pairing dari notifikasi ke $host:$port")
                         val adb = DrxContainer.adb
                         var result = adb.pair(host, port, code)
                         if (!result.success && host != "127.0.0.1") {
