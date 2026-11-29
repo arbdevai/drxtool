@@ -137,8 +137,8 @@ fun OtherDevicePairingSheet(
             // Tab Mode
             TabRow(
                 selectedTabIndex = selectedTab,
+                modifier = Modifier.clip(RoundedCornerShape(16.dp)),
                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                shape = RoundedCornerShape(16.dp),
                 indicator = { tabPositions ->
                     TabRowDefaults.SecondaryIndicator(
                         Modifier.tabIndicatorOffset(tabPositions[selectedTab]),

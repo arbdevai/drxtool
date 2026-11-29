@@ -114,6 +114,16 @@ object PairingNotificationManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val devSettingsIntent = Intent("android.settings.WIRELESS_DEBUG_SETTINGS").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val pSettings = PendingIntent.getActivity(
+            context,
+            6,
+            devSettingsIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val notif = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_upload)
             .setContentTitle("Layanan Pairing Ditemukan: $port")
@@ -122,6 +132,7 @@ object PairingNotificationManager {
             .setOngoing(true)
             .setContentIntent(pDialog)
             .addAction(replyAction)
+            .addAction(android.R.drawable.ic_menu_preferences, "Buka Pengaturan", pSettings)
             .addAction(android.R.drawable.ic_dialog_info, "Buka Dialog", pDialog)
             .build()
 
