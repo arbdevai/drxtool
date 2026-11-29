@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Layer 1: Solid Main Housing / Body -->
+    <path
+        android:fillColor="#1E1E1E"
+        android:strokeColor="#1E1E1E"
+        android:strokeWidth="1.2"
+        android:pathData="M24,28 L84,28 A6,6 0 0,1 90,34 L90,76 A6,6 0 0,1 84,82 L24,82 A6,6 0 0,1 18,76 L18,34 A6,6 0 0,1 24,28 Z" />
+
+    <!-- Layer 2: Functional Elements / Keycaps / Visual Lines -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="1.0"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M26,34 A2.5,2.5 0 1,0 26,39 A2.5,2.5 0 1,0 26,34 Z M33,34 A2.5,2.5 0 1,0 33,39 A2.5,2.5 0 1,0 33,34 Z M40,34 A2.5,2.5 0 1,0 40,39 A2.5,2.5 0 1,0 40,34 Z M18,43 L90,43 M30,52 L42,61 L30,70" />
+
+    <!-- Layer 3: Solid Accent Anchor -->
+    <path
+        android:fillColor="#C6F135"
+        android:strokeColor="#C6F135"
+        android:strokeWidth="1.0"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M48,67 L66,67 A2,2 0 0,1 68,69 L68,71 A2,2 0 0,1 66,73 L48,73 A2,2 0 0,1 46,71 L46,69 A2,2 0 0,1 48,67 Z" />
+</vector>

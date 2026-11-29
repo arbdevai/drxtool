@@ -1,0 +1,318 @@
+package com.arbdevai.drxtool.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Article
+import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.arbdevai.drxtool.adb.AdbStatus
+import com.arbdevai.drxtool.ui.AdbViewModel
+import com.arbdevai.drxtool.ui.DeviceViewModel
+import com.arbdevai.drxtool.ui.DrxScreen
+import com.arbdevai.drxtool.ui.PackageViewModel
+import com.arbdevai.drxtool.ui.theme.Volt
+
+@Composable
+private fun MenuCard(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        )
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(CircleShape)
+                    .background(Volt),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = Color(0xFF000000),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+fun HomeScreen(onNavigate: (DrxScreen) -> Unit) {
+    val adbViewModel: AdbViewModel = viewModel()
+    val packageViewModel: PackageViewModel = viewModel()
+    val deviceViewModel: DeviceViewModel = viewModel()
+    val status by adbViewModel.status.collectAsStateWithLifecycle()
+    val packages by packageViewModel.packages.collectAsStateWithLifecycle()
+    val deviceInfo by deviceViewModel.info.collectAsStateWithLifecycle()
+    val deviceLoading by deviceViewModel.loading.collectAsStateWithLifecycle()
+    val connected = status == AdbStatus.Connected
+    val bloatCount = packages.count { it.isBloat }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Volt),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    ">_",
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFF000000)
+                )
+            }
+            Column(modifier = Modifier.padding(start = 10.dp)) {
+                Text(
+                    "DrxTool",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    "DROID EXECUTION TOOL",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Volt
+                )
+            }
+        }
+
+        // Info perangkat langsung di Home, di bawah top app bar.
+        // Dulu ini halaman sendiri (menu Perangkat) yang loading-nya muter
+        // terus; sekarang datanya dimuat sekali saat connect dan info lama
+        // tetap tampil saat refresh, bukan skeleton sehalaman.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            )
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    val info = deviceInfo
+                    when {
+                        !connected -> {
+                            Text(
+                                "Belum terhubung",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Hubungkan perangkat untuk melihat info.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        info == null -> {
+                            Text(
+                                "Memuat info perangkat…",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Mengambil model, Android, dan baterai.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        else -> {
+                            Text(
+                                "${info.model} • ${info.brand}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                "Android ${info.androidVersion} (SDK ${info.sdk}) • ${info.abi}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                "Baterai ${info.batteryLevel} • ${info.batteryStatus} • ${info.batteryTemp} • Uptime ${info.uptime}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+                if (connected && deviceInfo != null) {
+                    TextButton(
+                        onClick = { deviceViewModel.refresh() },
+                        enabled = !deviceLoading
+                    ) {
+                        Text(if (deviceLoading) "…" else "Refresh")
+                    }
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            )
+        ) {
+            Row(
+                modifier = Modifier.padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (connected) Volt
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                )
+                Column(modifier = Modifier.weight(1f).padding(start = 10.dp)) {
+                    Text(
+                        if (connected) "Terhubung" else "Belum terhubung",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        if (connected) "Shell UID 2000 aktif" else "Pair dan connect via Wireless ADB",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (connected) {
+                    TextButton(onClick = { onNavigate(DrxScreen.CONNECT) }) {
+                        Text("Kelola")
+                    }
+                } else {
+                    Button(
+                        onClick = { onNavigate(DrxScreen.CONNECT) },
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Volt,
+                            contentColor = Color(0xFF000000)
+                        )
+                    ) {
+                        Text("Hubungkan", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        Text(
+            "Menu",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MenuCard(
+                title = "Debloat",
+                subtitle = if (connected && bloatCount > 0) "$bloatCount paket bloat" else "Hapus bloatware via ADB",
+                icon = Icons.Filled.DeleteSweep,
+                onClick = { onNavigate(DrxScreen.DEBLOAT) },
+                modifier = Modifier.weight(1f)
+            )
+            MenuCard(
+                title = "Terminal",
+                subtitle = "Shell ADB langsung",
+                icon = Icons.Filled.Terminal,
+                onClick = { onNavigate(DrxScreen.TERMINAL) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MenuCard(
+                title = "Koneksi",
+                subtitle = "Pairing & wireless ADB",
+                icon = Icons.Filled.Settings,
+                onClick = { onNavigate(DrxScreen.CONNECT) },
+                modifier = Modifier.weight(1f)
+            )
+            MenuCard(
+                title = "Riwayat",
+                subtitle = "Semua aksi debloat sebelumnya",
+                icon = Icons.Filled.History,
+                onClick = { onNavigate(DrxScreen.HISTORY) },
+                modifier = Modifier.weight(1f)
+            )
+        }
+        MenuCard(
+            title = "Log",
+            subtitle = "Salin error buat laporan bug",
+            icon = Icons.Filled.Article,
+            onClick = { onNavigate(DrxScreen.LOG) },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}

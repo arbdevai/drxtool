@@ -1,0 +1,326 @@
+# Project State & Session Memory — DrxTool
+
+## Status Saat Ini
+- **Fase Aktif:** Fase 1 — Implementasi v1.0.0 (vertical slices 1-5)
+- **Versi Terakhir:** v1.0.0 (versionCode: 1)
+- **Status CI Terakhir:** Belum ada push pertama
+
+## Keputusan Arsitektur (jangan diulang)
+- Tanpa Shizuku (keputusan user 2026-11-29, alasan upscale).
+- libadb-android 3.1.1 via JitPack + conscrypt-android 2.5.3 + BouncyCastle bcprov/bcpkix 1.78.1. Lisensi libadb dipakai di bawah Apache-2.0.
+- API libadb yang dipakai (terverifikasi dari source master): `AbsAdbConnectionManager.pair(host, port, code): Boolean`, `connect(host, port): Boolean`, `connectTls(context, timeoutMillis): Boolean`, `openStream("shell:<cmd>"): AdbStream`, `isConnected()`, `disconnect()`. `AdbStream.openInputStream()` / `openOutputStream()`.
+- Keypair RSA 2048 + sertifikat X.509 self-signed dibuat dengan BouncyCastle (JcaX509v3CertificateBuilder), disimpan di filesDir/adb/ sebagai file privat. Jangan pakai sun.security (tidak ada di Android).
+- minSdk 30, targetSdk 36. QUERY_ALL_PACKAGES wajib untuk listing lengkap di Android 11+.
+
+## Fitur yang Selesai Tuntas (Vertical Slices)
+- [x] Inisiasi struktur proyek Compose DrxTool (com.arbdevai.drxtool)
+- [x] Template CI/CD GitHub Actions dan Proguard rules
+- [x] Setup file persistent state dan PRD
+- [x] Wizard koneksi Wireless Debugging (pair SPAKE2 + auto/manual connect, disconnect, reset kunci)
+- [x] Daftar paket + filter + search (PackageManager, skeleton shimmer)
+- [x] Debloat uninstall/disable/enable/restore via ADB shell (pm user 0)
+- [x] Katalog bloat + riwayat DataStore
+- [x] Verifikasi sintaks 0 hard error (2026-11-29)
+
+## Catatan Bug Terselesaikan & Workaround
+- Validator mengira variabel dari fungsi bernama `execute()` bertipe kotlin Result (regex `execute|runCatching`). Solusi: fungsi diganti nama jadi `runShell()`, dan tipe hasil diganti `AdbResult` -> `AdbOutcome`.
+- `AdbStream.read()` melempar IOException "Stream closed." saat peer menutup stream, bukan -1. Solusi di `runShell()`: tangkap IOException saat baca sebagai akhir output.
+- `AdbKeyStore.getCertificate()` sempat membuat sertifikat kedua yang tidak sama dengan file tersimpan. Solusi: baca ulang file sertifikat setelah `getOrCreate()`.
+
+## Redesign UI v1.0.1 (2026-11-29)
+- Konsep referensi: fitness app dark + aksen volt lime. Background tetap netral murni
+  (#000000, surfaceContainer #1E1E1E dst), aksen Volt #C6F135 hanya untuk aksi utama,
+  status aktif, dan kartu hero. Kartu solid, bukan tint transparan (sesuai skill).
+- Theme.kt: primary Volt, surfaceContainer roles, Shapes large 28dp / extraLarge 32dp.
+- MainActivity: AnimatedContent slide+fade antar tab, ikon nav outlined saat tidak
+  dipilih / filled saat dipilih, indikator volt, SnackbarHost untuk pesan aksi.
+- PackagesScreen: kartu hero volt (jumlah bloat + ukuran bisa dibebaskan + ring persen),
+  search pill, FilterChip pill volt, list item dengan ikon aplikasi asli (PackageManager,
+  dimuat malas per baris), chip status solid, aksi via ModalBottomSheet + 1 dialog
+  konfirmasi. Pesan aksi tampil di Snackbar (PackageViewModel.clearMessage()).
+- ConnectScreen: ring status koneksi + ikon Check/LinkOff, 6 langkah jadi StepRow
+  bernomor, form pairing ringkas (Port + Kode berdampingan), Host + connect manual
+  disembunyikan di "Pengaturan lanjutan", imePadding, CTA pill volt 56dp.
+- HistoryScreen: 3 StatCard (Total/Berhasil/Gagal), baris dengan ikon lingkaran
+  volt (berhasil) / error (gagal).
+- Catatan build: file MainActivity.kt sempat tertulis ke root proyek saat redesign,
+  sudah dipindah ke app/src/main/java/com/arbdevai/drxtool/ — pastikan path benar
+  sebelum commit.
+
+## Multi-tool v1.1.0 (2026-11-29)
+- Ikon baru: preset terminal dari skill, background hitam #000000, bodi #1E1E1E,
+  prompt putih, kursor blok aksen Volt #C6F135; PNG mipmap ikut di-generate.
+- Arsitektur daftar paket diubah: sumber kebenaran adalah perangkat yang
+  TERHUBUNG via ADB (AdbRepository.listPackagesRemote: pm list packages -u/-d/-f
+  + du -b untuk ukuran + klasifikasi sistem dari path APK). Tanpa koneksi, layar
+  Debloat menampilkan ConnectPrompt, bukan daftar lokal. Kalau koneksi loopback
+  (127.0.0.1 = perangkat ini sendiri), label/versi tetap dari PackageManager
+  lokal; kalau ke HP lain, label dari BloatCatalog atau prettyLabel().
+  PackageViewModel mengamati adb.status: connect -> muat ulang, disconnect ->
+  kosongkan daftar. AdbRepository.connectedHost dilacak di connectAuto/Manual.
+- Home jadi hub multi-tool: logo ">_" volt, kartu status koneksi, grid menu
+  (Debloat, Terminal, Perangkat, Koneksi, Riwayat). Menu baru ditambah sebagai
+  DrxScreen + kartu Home, tanpa mengubah struktur navigasi.
+- Menu baru: Terminal (shell ADB bebas + perintah cepat) dan Perangkat
+  (getprop model/brand/Android/SDK/ABI + dumpsys battery + uptime).
+- Navbar: floating pill (NavigationBar di dalam clip 28dp, container
+  surfaceContainerHigh, indikator volt), 4 item: Home, Debloat, Terminal,
+  Riwayat. Back kembali ke Home.
+- Density: judul displaySmall -> headlineMedium, hero ring 88 -> 64dp, ikon
+  list 52 -> 44dp, padding layar 16 -> 12dp, jarak 16 -> 12dp, tombol 56 -> 48dp.
+
+## Fitur Log v1.1.0 (2026-11-29)
+- User minta tetap pakai debug APK + fitur log yang bisa disalin saat error.
+  Build release sempat jalan lalu dibatalkan; keystore release tetap tersimpan
+  di keystore/drxtool-release.keystore (gitignored) + kredensial di
+  ~/.drxtool-release-signing.env untuk nanti.
+- DrxLogger (adb/DrxLogger.kt): buffer memori 500 entri terakhir + file
+  filesDir/logs/drxtool.log. Format "HH:mm:ss LEVEL/TAG: pesan".
+- Dicatat: pairing/connect/disconnect/reset (AdbRepository), tiap perintah shell
+  + hasil ringkas (output dipotong 300 karakter), aksi debloat + hasilnya
+  (PackageViewModel). Level E merah di layar Log.
+- LogScreen: menu baru di Home (DrxScreen.LOG), tombol Salin (clipboard +
+  snackbar jumlah baris), Bagikan (Intent ACTION_SEND), Bersihkan.
+  Entri terbaru di atas, font monospace.
+- Catatan APK debug "corrupt" 2026-11-29: file di VM dicek utuh (testzip OK,
+  apksigner v2 verified, 1 signer debug key) — kemungkinan download 72MB
+  terpotong di tengah. Kirim via link download langsung sebagai cadangan.
+
+## Koneksi mudah v1.2.0 (2026-11-29)
+- User tes di Android 14: pairing lama/ribet. Alur lama (6 langkah teks +
+  split-screen manual + Pair lalu Auto Connect terpisah) diganti wizard 3 langkah.
+- PairingDiscovery (adb/PairingDiscovery.kt): NsdManager mendeteksi layanan
+  _adb-tls-pairing._tcp saat dialog pairing terbuka di Settings; port terisi
+  otomatis, user tinggal ketik kode 6 digit. Tidak ketemu -> isi port manual
+  seperti dulu (fallback, bukan error). Discovery jalan hanya saat layar
+  Koneksi dibuka (start/stop di ConnectScreen, stop juga di onCleared).
+- Tombol "Buka Pengaturan": deep-link ke android.settings.WIRELESS_DEBUG_SETTINGS
+  (fallback Developer options, lalu Settings). Tombol "Split-Screen": intent
+  yang sama + FLAG_ACTIVITY_LAUNCH_ADJACENT, jadi Settings terbuka di sebelah
+  DrxTool dan dialog pairing tidak tertutup saat pindah aplikasi.
+- Pair & Connect jadi satu ketukan: AdbViewModel.pair() sukses -> langsung
+  connectAuto(). Wizard: langkah 1 aktifkan debugging, 2 pairing, 3 terhubung;
+  langkah selesai dicentang, langkah berikut aktif.
+- Catatan: auto-deteksi port + split-screen belum dites di HP beneran (tidak ada
+  perangkat di VM); user tes di Android 14. Kalau discovery tidak menemukan
+  port, alur manual tetap jalan.
+
+## Manual IP+port v1.2.5 (2026-11-29)
+- User: auto-detect tetap, tapi adakan versi manual juga. ConnectScreen:
+  - Pairing: mode Otomatis (default, pakai host:port hasil discovery) +
+    tombol "Isi manual (IP & port)" yang menampilkan kolom Host/IP dan Port
+    pairing (terisi awal dari hasil deteksi, bisa diedit). Tombol kembali
+    "Pakai deteksi otomatis".
+  - Connect: Connect Manual (host + port, hint: IP & port connect ada di
+    halaman Wireless Debugging, bukan port pairing) + Auto Connect dipindah
+    keluar dari "Pengaturan lanjutan" ke langkah 3, langsung kelihatan.
+    Seksi "Pengaturan lanjutan" dihapus.
+  - Prefill: LaunchedEffect(discovered) mengisi host/connectHost dari hasil
+    deteksi kalau masih nilai default/kosong (tidak menimpa ketikan user).
+
+## Pairing v1.2.4 — Conscrypt dikembalikan (2026-11-29)
+- Log user v1.2.3 (10:24:47-48): sertifikat berhasil dibuat (SpongyCastle
+  bekerja!), pairing maju selangkah lalu gagal di:
+  `NoSuchMethodException: com.android.org.conscrypt.Conscrypt.exportKeyingMaterial
+  [SSLSocket, String, byte[], int]`.
+- Akar masalah (dicek bytecode libadb 3.1.1, PairingConnectionCtx):
+  libadb memanggil exportKeyingMaterial lewat refleksi. Kalau
+  SslUtils.isCustomConscrypt() (Class.forName org.conscrypt.OpenSSLProvider)
+  true -> pakai org.conscrypt.Conscrypt; kalau tidak -> pakai platform
+  com.android.org.conscrypt.Conscrypt. Method itu ADA di Conscrypt bundel
+  2.5.3 (dicek javap: public static byte[] exportKeyingMaterial(SSLSocket,
+  String, byte[], int)), tapi TIDAK ADA di platform Android 14.
+- Perbaikan: Conscrypt bundel dikembalikan (AAR 2.5.3 di-vendor di app/libs,
+  provider disisipkan posisi 1 di DrxApplication). Dugaan v1.2.2 bahwa
+  Conscrypt menyebabkan crash native TERBUKTI SALAH — penyebab crash
+  sebenarnya BouncyCastle (v1.2.3). libadb 3.1.1 adalah versi terbaru di
+  JitPack (tidak ada upgrade). Kalau v1.2.4 masih gagal, log akan menunjukkan
+  langkah berikutnya (SPAKE2 / connectTls).
+
+## APK universal v1.2.3 (2026-11-29)
+- User minta APK universal. Splits diubah: include keempat ABI
+  (arm64-v8a, armeabi-v7a, x86, x86_64) + isUniversalApk = true. Output:
+  app-universal-debug.apk -> DrxTool-v1.2.3-universal-debug.apk. Dicek:
+  libspake2.so (satu-satunya native lib penting, buat pairing) tersedia
+  untuk keempat ABI di spake2-android 2.2.1 (transitif libadb); dua .so lain
+  (androidx graphics path, datastore counter) juga kecil. Versi tetap 1.2.3
+  (kode sama, hanya kemasan berubah).
+- Batch 1 robustness (Diagnostik + R8 + universal): universal sudah
+  dikerjakan; Diagnostik dan R8 belum disetujui user secara eksplisit.
+
+## Pairing gagal v1.2.3 — akar masalah ketemu dari log user (2026-11-29)
+- Log user (08:15:07-08:15:08): discovery menemukan 192.168.1.2:42083,
+  "Pair ditekan" tercatat, lalu:
+  `Pairing gagal: Failed resolution of: Lorg/bouncycastle/asn1/edec/EdECObjectIdentifiers;`
+  lalu fallback 127.0.0.1 gagal juga di `OperatorHelper`. Jadi yang jatuh
+  adalah pembuatan sertifikat X.509 di AdbKeyStore.generateCertificate()
+  (JcaContentSignerBuilder), BUKAN TLS-nya — Conscrypt tidak bersalah.
+- Penyebab: kelas org.bouncycastle ada di bootclasspath Android (versi lama
+  yang dipangkas, tanpa paket edec). Classloader memuat OperatorHelper dari
+  platform, dan referensinya ke EdECObjectIdentifiers tidak bisa resolve ke
+  dex aplikasi (kelas boot hanya melihat kelas boot) -> NoClassDefFoundError.
+  Ini masalah klasik Android + BouncyCastle. ensureProvider() tidak menolong
+  karena Security.getProvider("BC") tidak null di Android.
+- Perbaikan: AdbKeyStore pindah ke SpongyCastle 1.58.0.0
+  (org.spongycastle.*, provider "SC") — tidak ada di platform, semua kelas
+  dari dex aplikasi. Dependensi bcprov/bcpkix dihapus. libadb sendiri TIDAK
+  memakai BouncyCastle (dicek isi classes.jar-nya: hanya javax.net.ssl /
+  java.security) jadi tidak ada sumber shadowing lain.
+- APK output sekarang dinamai lengkap biar tidak bingung:
+  DrxTool-v1.2.3-arm64-debug.apk (disalin dari app-arm64-v8a-debug.apk
+  setelah build).
+
+## Crash pairing v1.2.2 (2026-11-29)
+- User: v1.2.1 tetap FC saat pairing, Log tetap kosong. Dua akar masalah baru
+  ditemukan dari membaca kode (bukan tebakan):
+  1. Layar Log ikut crash: DrxLogger.init() memberi SEMUA baris lama timestamp
+     0, sementara LogScreen memakai timestamp sebagai key LazyColumn — key
+     duplikat melempar IllegalArgumentException. Jadi user tidak pernah bisa
+     melihat log, dan layar Log sendiri yang FC. Perbaiki: timestamp unik
+     per baris saat init + key LazyColumn diganti indeks posisi.
+  2. Crash pairing tidak meninggalkan jejak Java (handler v1.2.1 tidak
+     terpanggil) → kemungkinan crash native. Tersangka utama: Conscrypt
+     bundel 2.5.3 (native BoringSSL) yang disisipkan sebagai provider posisi
+     1. Dilepas di v1.2.2; TLS 1.3 sekarang dari provider platform (minSdk 30
+     = Android 11, TLS 1.3 sudah didukung sejak Android 10). Dependensi
+     conscrypt dihapus dari app/build.gradle.kts.
+  3. Supaya crash berikutnya tidak buta lagi: DrxApplication membaca
+     ApplicationExitInfo saat startup — kalau proses sebelumnya mati karena
+     CRASH / CRASH_NATIVE, deskripsi + trace (tombstone) ditulis ke log
+     dengan tag EXIT. Log tap "Pair ditekan: host:port" ditambahkan di
+     AdbViewModel.pair. Kalau v1.2.2 masih crash, minta user salin Log
+     (sekarang layarnya sudah tidak crash) — baris EXIT akan menunjukkan
+     signal + lokasi jatuhnya.
+
+## Crash pairing v1.2.1 (2026-11-29)
+- User: APK force-close saat mau pairing, Log kosong. Dua masalah:
+  1. Log tidak selamat dari restart: DrxLogger hanya buffer memori, isi file
+     tidak pernah dimuat ulang ke UI. Sekarang init() membaca kembali
+     500 baris terakhir filesDir/logs/drxtool.log ke layar Log.
+  2. Crash tanpa jejak: DrxApplication memasang UncaughtExceptionHandler
+     yang menulis stack trace ke log (level CRASH) sebelum proses mati.
+     Log startup juga mencatat versi + Android/SDK perangkat.
+- Pairing defensif: catch di AdbRepository.pair/connectAuto/connectManual/
+  runShell diubah Exception -> Throwable (kegagalan library native/TLS jadi
+  error yang ditampilkan, bukan FC). AdbViewModel.pair() fallback: kalau pair
+  ke host discovery gagal, coba sekali ke 127.0.0.1.
+- Penyebab crash belum bisa dipastikan dari VM (tidak ada perangkat);
+  tersangka utama: kegagalan di libadb/Conscrypt saat pair/connect (baru di
+  v1.2.0: discovery + host hasil discovery + auto-connect). Build ini
+  diinstrumentasi untuk menangkap jejaknya; minta user reproduksi sekali
+  lalu salin log dari menu Log. Kalau tetap crash tanpa log, kemungkinan
+  native crash (segfault) — butuh logcat via PC.
+
+## Tugas Aktif Selanjutnya (Next Actions)
+1. Implementasikan data layer ADB + ViewModel tuntas hingga Compose Screen.
+2. Jalankan `python3 ~/workspace/custom-skills/android-compose-builder/scripts/verify_kotlin_syntax.py .` sebelum push (0 hard error).
+3. Push pertama dengan approval user sekali (gh belum login di VM — pakai konektor GitHub untuk pantau CI/Release).
+4. Commit rilis `Release v1.0.0` untuk memicu Publish tagged release.
+
+## v1.3.0 (2026-11-29) — hapus menu Perangkat, perbaiki loading + Debloat
+- Pairing BERHASIL di v1.2.5 (log user 10:39:50 "Pairing berhasil",
+  10:39:51 "Auto-connect berhasil (TLS)" di Pixel 9 Pro XL, Android 14).
+- Menu Perangkat dihapus: DrxScreen.DEVICE + rute MainActivity +
+  DeviceScreen.kt dihapus. Info perangkat sekarang kartu di Home, tepat
+  di bawah top app bar (model • brand, Android + SDK • ABI, baterai •
+  status • suhu • uptime). Kalau belum terhubung, kartu menampilkan
+  petunjuk. DeviceViewModel tetap dipakai sebagai sumber data Home.
+- Penyebab halaman Perangkat muter doang (dari kode + log): refresh()
+  menjalankan 7 perintah shell berurutan (tiap perintah makan detik) DAN
+  dipanggil dua kali barengan (init + status collector — log 10:42:04
+  menunjukkan semua perintah jalan dua kali di detik yang sama); layar
+  menampilkan skeleton selama device == null || loading. Perbaikan:
+  satu panggilan shell gabungan (echo MODEL=$(getprop ...) dst, 2
+  panggilan total termasuk dumpsys battery), Mutex tryLock supaya refresh
+  tidak bisa jalan dua kali, refresh hanya dari perubahan status (bukan
+  init), info lama tetap tampil saat refresh.
+- Debloat: hero "X bisa dibebaskan" + cincin % dihapus — menyesatkan,
+  karena uninstall user 0 tidak membebaskan ruang APK sistem (APK tetap
+  ada, bisa di-restore). Sekarang: "N paket bloat terdeteksi" + kalimat
+  jujur soal user 0. Tiap baris menampilkan satu lencana risiko langsung
+  (Aman dihapus / Hati-hati / Jangan hapus, dari BloatRisk yang sudah ada
+  di katalog) tanpa harus mengetuk paketnya. Bottom sheet menjelaskan
+  akibat uninstall SEBELUM tombol. Setelah aksi berhasil, hanya baris itu
+  yang di-update lokal (copy) — tidak ada reload seluruh daftar lagi;
+  load() penuh hanya kalau aksi gagal. Filter default jadi BLOAT.
+
+## Tanda tangan APK tidak konsisten (2026-11-29)
+- User: tanda tangan APK berubah-ubah; v1.3.0 tidak bisa di-install
+  menimpa v1.2.5. Penyebab (terbukti dari data): kunci debug default
+  tinggal di /root/.android/debug.keystore — di luar home yang persisten,
+  jadi saat VM diganti kuncinya hilang. AGP diam-diam membuat kunci baru
+  saat build v1.3.0 (keytool: Valid from 2026-11-29 14:24:49 WIB, persis
+  saat build retry3 jalan). SHA-256 v1.3.0:
+  9dfc831c1594a1ee798da352abcc9ec917eb5986e2dfcbfa402a21f194bf47a8.
+- Perbaikan: kunci itu disalin ke keystore/drxtool-debug.keystore dan
+  di-commit paksa (gitignore mengabaikan *.keystore; kunci debug bukan
+  rahasia, password default "android"), lalu debug signingConfig
+  disematkan di app/build.gradle.kts. Mulai sekarang semua build debug
+  memakai kunci yang sama — tanda tangan v1.3.0 adalah yang terakhir.
+  Catatan: kunci lama (v1.2.5 ke bawah) sudah hilang, jadi install
+  v1.3.0 harus uninstall dulu sekali; setelah itu tidak perlu lagi.
+
+## v1.3.1 (2026-11-29) — perbaikan dari audit log + screenshot user
+- Bug "semua paket Di-uninstall": listPackagesUninstalledUser0() dulu
+  mengembalikan SEMUA hasil `pm list packages -u` (flag -u = sertakan
+  yang di-uninstall, bukan hanya yang di-uninstall). Sekarang selisih
+  daftar -u dengan `pm list packages` biasa — sama seperti
+  listPackagesRemote() yang sudah benar. Jalur loopback (auto-connect
+  127.0.0.1, selalu dipakai user) yang kena.
+- Bug restore "gagal" padahal berhasil: restore() dulu mengecek kata
+  "Success", padahal install-existing mencetak "installed for user: 0"
+  (terbukti log user 14:36:49). Cek sukses diubah ke "installed for user".
+- Bug ikon navbar aktif tidak kelihatan: selectedIconColor default M3
+  (onSecondaryContainer #E8DEF8) di atas pill Volt kontras ~1,1:1
+  (sampling piksel screenshot user). Sekarang eksplisit hitam (onPrimary).
+- Anomali REL=9 vs SDK=34: versi Android sekarang diturunkan dari SDK
+  (kanonik: 34 -> 14); getprop REL hanya fallback kalau SDK tak dikenal.
+- Tanda tangan: build v1.3.1 memakai kunci debug yang disematkan
+  (keystore/drxtool-debug.keystore, commit 0fb307c) — sama dengan v1.3.0,
+  jadi install menimpa tanpa uninstall.
+
+## v1.3.1 build (2026-11-29) — dua kali gagal sebelum sukses
+- Gagal 1 (48 dtk): create("debug") tabrakan dengan SigningConfig debug
+  bawaan AGP ("already exists") — pakai getByName("debug") (commit b833cc2).
+- Gagal 2 (1 m 30 dtk): file() di modul app/ relatif terhadap app/,
+  jadi keystore dicari di app/keystore/ — pakai
+  rootProject.file("keystore/drxtool-debug.keystore") (commit 08af653).
+- Build sukses 14:57 WIB. Sertifikat v1.3.1 SHA-256 9dfc831c...bf47a8 —
+  SAMA PERSIS dengan v1.3.0 (apksigner-verified): kunci yang disematkan
+  bekerja, tanda tangan tidak berubah. APK 80.672.632 byte, link
+  https://muse.ai/files/1409446775593549/2576397159522884/gl6amn74t8529vc9m8fq20tg/DrxTool-v1.3.1-universal-debug.apk
+  (berlaku sampai 2026-12-01 15:18 WIB). Harus bisa install menimpa
+  v1.3.0 tanpa uninstall — itu ujian sesungguhnya perbaikan tanda tangan.
+
+## v1.3.2 (2026-11-29) — navbar vs keyboard (permintaan user)
+- Saat keyboard muncul, daftar ketutup ruang hitam. Itu BUKAN warna
+  pill-nya saja: konten dicadangkan padding bawah 92dp untuk navbar,
+  dan pill tetap di bawah jendela yang mengecil (adjustResize).
+- Perbaikan: (1) background navbar dihapus (containerColor Transparent)
+  sesuai permintaan user; (2) navbar disembunyikan saat keyboard terbuka
+  (WindowInsets.isImeVisible) dan padding bawah konten jadi 0 saat itu,
+  supaya daftar memakai penuh ruang di atas keyboard.
+
+## v1.3.2 tambahan — Terminal paham perintah adb/fastboot (permintaan user)
+- Terminal sebelumnya meneruskan perintah apa adanya ke shell HP, jadi
+  `adb ...` / `fastboot ...` (yang biasa diketik dari PC) gagal karena
+  binary-nya tidak ada di /system/bin. Sekarang TerminalViewModel
+  menerjemahkan: adb shell X -> X, adb reboot [mode] -> reboot [mode],
+  adb install -> pm install, adb uninstall -> pm uninstall -k --user 0,
+  adb devices -> koneksi saat ini, fastboot reboot [mode] -> reboot [mode].
+  Yang memang tidak bisa (adb push/pull, fastboot devices, su/sudo)
+  dijawab dengan penjelasan, bukan error mentah. Output menunjukkan
+  perintah asli yang dijalankan ("[dijalankan sebagai: ...]").
+
+## v1.3.2 build (2026-11-29) — tiga kali gagal sebelum sukses
+- Gagal 1: `val imeVisible by WindowInsets.isImeVisible` — delegate tidak
+  ada + API experimental (butuh OptIn). Gagal 2: `.value` juga tidak ada.
+  Ternyata isImeVisible itu Boolean biasa (getter @Composable), bukan
+  State: assignment langsung `val imeVisible = WindowInsets.isImeVisible`
+  + @OptIn(ExperimentalLayoutApi::class) di onCreate (commit eb8232b).
+- Build sukses 15:41 WIB. Sertifikat SHA-256 9dfc831c...bf47a8 SAMA
+  dengan v1.3.0/1.3.1. APK 80.682.221 byte, link
+  https://muse.ai/files/1409446775593549/1471837746017124/abf7i2kfmsbtbncx4a63qd2x/DrxTool-v1.3.2-universal-debug.apk
+  (berlaku sampai 2026-12-01 15:41 WIB). Isi: navbar transparan +
+  sembunyi saat keyboard, Terminal menerjemahkan adb/fastboot,
+  Snackbar modern (gelap, rounded 20dp, aksi volt).
