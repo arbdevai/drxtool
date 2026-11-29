@@ -89,9 +89,6 @@ enum class PhoneBrand(
     val steps: List<String>,
     val tips: String? = null
 ) {
-    /** Perbaikan batasan ADB untuk merk ini, atau null kalau tidak ada batasan yang diketahui. */
-    val adbLimits: String?
-        get() = adbLimitForBrandName(title)
     XIAOMI(
         title = "Xiaomi / POCO",
         osName = "HyperOS / MIUI",
@@ -203,7 +200,11 @@ enum class PhoneBrand(
             "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
         ),
         tips = "Kalau merk HP Anda tidak ada di daftar, pakai panduan standar ini — langkahnya sama di hampir semua Android 11+."
-    )
+    );
+
+    /** Perbaikan batasan ADB untuk merk ini, atau null kalau tidak ada batasan yang diketahui. */
+    val adbLimits: String?
+        get() = adbLimitForBrandName(title)
 }
 
 fun isDeveloperOptionsEnabled(context: Context): Boolean {

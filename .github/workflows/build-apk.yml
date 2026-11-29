@@ -70,10 +70,11 @@ jobs:
 
       - name: Verify release APK filenames
         run: |
+          VER=$(sed -n 's/.*versionName = "\(.*\)"/\1/p' app/build.gradle.kts)
           cd app/build/outputs/apk/release
           for f in *.apk; do
             if [[ "$f" != DrxTool* ]]; then
-              mv "$f" "DrxTool-v1.3.3-$f"
+              mv "$f" "DrxTool-v${VER}-$f"
             fi
           done
           echo "Release APK files:"

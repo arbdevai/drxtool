@@ -219,7 +219,7 @@ fun OtherDevicePairingSheet(
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "📌 Petunjuk Pairing di HP Kedua:",
+                            "Petunjuk Pairing di HP Kedua:",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = Volt
@@ -286,7 +286,7 @@ fun OtherDevicePairingSheet(
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
-                            "📌 Petunjuk Connect Langsung:",
+                            "Petunjuk Connect Langsung:",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
                             color = Volt

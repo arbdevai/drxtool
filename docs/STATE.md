@@ -360,3 +360,12 @@
   terdampak, tombol "Caranya" ke layar Koneksi. Emoji di tips panduan
   dihapus (skill: nol emoji di UI).
 - Versi: 1.4.1 / versionCode 14.
+
+- Pola gagal CI v1.4.1 (run 46319988919): properti/member enum TIDAK boleh
+  ditaruh sebelum entri enum — member harus sesudah entri terakhir, dengan
+  titik koma (;) sesudah entri terakhir. verify_kotlin_syntax.py tidak
+  menangkap ini (hanya cek keseimbangan kurung). Perbaikan: adbLimits
+  dipindah ke bawah entri STANDARD.
+- Fallback rename APK di workflow sempat hardcode v1.3.3 — sekarang baca
+  versionName dari app/build.gradle.kts secara dinamis.
+- Emoji 📌 di OtherDevicePairingSheet dihapus (skill: nol emoji di UI).
