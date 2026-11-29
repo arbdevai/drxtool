@@ -18,6 +18,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.window.Dialog
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.DeleteSweep
@@ -61,6 +62,7 @@ import com.arbdevai.drxtool.ui.PackageViewModel
 import com.arbdevai.drxtool.ui.UpdateViewModel
 import com.arbdevai.drxtool.ui.components.InstallPermissionDialog
 import com.arbdevai.drxtool.ui.components.NotificationPermissionDialog
+import com.arbdevai.drxtool.ui.components.UpdateButton
 import com.arbdevai.drxtool.ui.components.UpdateCard
 import com.arbdevai.drxtool.ui.components.adbLimitForBrandName
 import com.arbdevai.drxtool.ui.theme.Volt
@@ -133,6 +135,7 @@ fun HomeScreen(onNavigate: (DrxScreen) -> Unit) {
 
     var showNotifPermissionDialog by rememberSaveable { mutableStateOf(false) }
     var showInstallPermissionDialog by rememberSaveable { mutableStateOf(false) }
+    var showUpdateDialog by rememberSaveable { mutableStateOf(false) }
     var pendingApkToInstall by remember { mutableStateOf<File?>(null) }
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -199,7 +202,11 @@ fun HomeScreen(onNavigate: (DrxScreen) -> Unit) {
                     color = Color(0xFF000000)
                 )
             }
-            Column(modifier = Modifier.padding(start = 10.dp)) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(start = 10.dp)
+            ) {
                 Text(
                     "DrxTool",
                     style = MaterialTheme.typography.headlineSmall,
@@ -211,6 +218,56 @@ fun HomeScreen(onNavigate: (DrxScreen) -> Unit) {
                     fontWeight = FontWeight.Bold,
                     color = Volt
                 )
+            }
+            // Updater cukup tombol kecil di pojok kanan atas — kartu
+            // lengkapnya muncul sebagai dialog saat diketuk.
+            UpdateButton(
+                state = updateState,
+                onClick = { showUpdateDialog = true }
+            )
+        }
+
+        if (showUpdateDialog) {
+            Dialog(onDismissRequest = { showUpdateDialog = false }) {
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            "Pembaruan",
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        UpdateCard(
+                            state = updateState,
+                            onCheck = { updateViewModel.checkForUpdates() },
+                            onDownload = { url, size -> updateViewModel.downloadUpdate(url, size) },
+                            onInstall = { apkFile ->
+                                if (!updateViewModel.canRequestPackageInstalls()) {
+                                    pendingApkToInstall = apkFile
+                                    showInstallPermissionDialog = true
+                                } else {
+                                    updateViewModel.triggerInstall(apkFile)
+                                }
+                            },
+                            onDismissResult = { updateViewModel.resetState() }
+                        )
+                        TextButton(
+                            onClick = { showUpdateDialog = false },
+                            modifier = Modifier.align(Alignment.End)
+                        ) {
+                            Text("Tutup")
+                        }
+                    }
+                }
             }
         }
 
@@ -383,22 +440,6 @@ fun HomeScreen(onNavigate: (DrxScreen) -> Unit) {
                 }
             }
         }
-
-        // In-App Updater Card
-        UpdateCard(
-            state = updateState,
-            onCheck = { updateViewModel.checkForUpdates() },
-            onDownload = { url, size -> updateViewModel.downloadUpdate(url, size) },
-            onInstall = { apkFile ->
-                if (!updateViewModel.canRequestPackageInstalls()) {
-                    pendingApkToInstall = apkFile
-                    showInstallPermissionDialog = true
-                } else {
-                    updateViewModel.triggerInstall(apkFile)
-                }
-            },
-            onDismissResult = { updateViewModel.resetState() }
-        )
 
         Text(
             "Menu",

@@ -223,11 +223,23 @@ fun PackagesScreen(
                 }
             }
         } else if (list.isEmpty()) {
-            Text(
-                "Tidak ada paket yang cocok. Coba ubah filter atau kata kunci.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Tidak ada paket yang cocok. Coba ubah filter atau kata kunci.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (packages.isEmpty()) {
+                    // Daftar benar-benar kosong (bukan cuma filter): muat
+                    // ulang tidak lagi butuh keluar-masuk layar.
+                    OutlinedButton(
+                        onClick = { viewModel.load() },
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text("Muat ulang daftar")
+                    }
+                }
+            }
         } else {
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 items(list, key = { it.packageName }) { pkg ->
