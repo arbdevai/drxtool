@@ -27,6 +27,7 @@
 - [ ] Fitur 4: Katalog bloat — daftar kurasi paket bloat umum (Meta, Samsung, Xiaomi, Oppo/Vivo, Google, operator) dengan kategori dan level risiko Aman / Hati-hati / Jangan dihapus. Bukan data dummy: ini klasifikasi kurasi, dan paket yang tidak ada di katalog tampil tanpa label bloat.
 - [ ] Fitur 5: Riwayat — setiap aksi ADB tercatat (waktu, paket, aksi, hasil, output) di DataStore, bisa dilihat dan dihapus.
 - [ ] Fitur 6: Keamanan — kunci ADB digenerate sekali, disimpan di file privat app saja, tidak pernah dikirim keluar; pairing code tidak disimpan; tombol putuskan koneksi; peringatan matikan Wireless Debugging setelah selesai.
+- [x] Fitur 7 (v1.4.1): Panduan batasan ADB per merk — deteksi otomatis merk perangkat terhubung (Xiaomi/Redmi/POCO, OPPO/Realme/OnePlus, Meizu) yang dikenal membatasi shell ADB ("permission of adb is limited" ala Shizuku); kartu peringatan di Home + langkah perbaikan di panduan Opsi Pengembang. Batasan ini tidak bisa diakali dari kode, jadi solusinya panduan satu ketukan, bukan bypass.
 
 ## 5. Batasan & Desain Sistem
 - Android 11+ wajib (Wireless Debugging tidak ada di bawah API 30). Di bawah itu app menampilkan penjelasan, bukan crash.

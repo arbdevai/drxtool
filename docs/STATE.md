@@ -340,3 +340,23 @@
 - Catatan: build debug (`com.arbdevai.drxtool.debug`) tidak bisa di-update
   in-app ke APK rilis (`com.arbdevai.drxtool`) karena nama package berbeda —
   `isApkValid` menolaknya. Updater in-app hanya untuk jalur rilis ke rilis.
+
+## v1.4.1 — Panduan batasan ADB per merk (2026-11-30)
+- Masalah: Shizuku (dan semua app shell ADB, termasuk DrxTool) bisa kena
+  "permission of adb is limited" di HP merk tertentu: pairing + koneksi
+  berhasil, tapi sebagian perintah ADB ditolak ROM. Batasan ini TIDAK bisa
+  diakali dari kode — sakelarnya hanya bisa diubah user di Opsi Pengembang.
+  Sumber: manual resmi Shizuku + wiki Troubleshooting.
+- Perbaikan per merk (sumber Shizuku):
+  - Xiaomi/Redmi/POCO: aktifkan "Debugging USB (Setelan Keamanan)"
+    (sakelar terpisah dari "Debugging USB", perlu Akun Mi + SIM).
+  - OPPO/Realme/OnePlus: matikan "Pemantauan izin" (Permission monitoring).
+  - Meizu: matikan "Perlindungan pembayaran Flyme".
+  Setelah diubah: matikan-nyalakan Debugging Nirkabel lalu pair ulang.
+- Implementasi (DeveloperOptionsGuide.kt): fungsi adbLimitForBrandName()
+  (dipakai Home + panduan), PhoneBrand.adbLimits, brand MEIZU baru, kotak
+  peringatan "Izin ADB dibatasi di merk ini" di panel langkah panduan.
+  HomeScreen: kartu peringatan otomatis saat perangkat terhubung merknya
+  terdampak, tombol "Caranya" ke layar Koneksi. Emoji di tips panduan
+  dihapus (skill: nol emoji di UI).
+- Versi: 1.4.1 / versionCode 14.

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -61,6 +62,7 @@ import com.arbdevai.drxtool.ui.UpdateViewModel
 import com.arbdevai.drxtool.ui.components.InstallPermissionDialog
 import com.arbdevai.drxtool.ui.components.NotificationPermissionDialog
 import com.arbdevai.drxtool.ui.components.UpdateCard
+import com.arbdevai.drxtool.ui.components.adbLimitForBrandName
 import com.arbdevai.drxtool.ui.theme.Volt
 import java.io.File
 
@@ -333,6 +335,50 @@ fun HomeScreen(onNavigate: (DrxScreen) -> Unit) {
                         )
                     ) {
                         Text("Hubungkan", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Peringatan batasan ADB per merk (Shizuku: "permission of adb is
+        // limited"). Muncul otomatis kalau HP yang terhubung merknya dikenal
+        // membatasi shell ADB — user tinggal ketuk untuk lihat caranya.
+        val adbLimit = if (connected) deviceInfo?.let { adbLimitForBrandName(it.brand) } else null
+        if (adbLimit != null) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                )
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Filled.Warning,
+                        contentDescription = null,
+                        tint = Color(0xFFFFB74D),
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f).padding(start = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            "Izin ADB dibatasi di ${deviceInfo?.brand}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            adbLimit,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    TextButton(onClick = { onNavigate(DrxScreen.CONNECT) }) {
+                        Text("Caranya")
                     }
                 }
             }

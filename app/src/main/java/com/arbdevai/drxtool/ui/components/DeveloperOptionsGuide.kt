@@ -50,12 +50,48 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.arbdevai.drxtool.ui.theme.Volt
 
+/**
+ * Perbaikan untuk "permission of adb is limited" (istilah Shizuku):
+ * sebagian produsen membatasi apa yang boleh dilakukan shell ADB (UID 2000),
+ * jadi perintah ADB bisa ditolak walau pairing dan koneksi berhasil.
+ * Tidak ada yang bisa diakali dari kode — sakelarnya hanya bisa diubah
+ * user di Opsi Pengembang, sekali saja. Sumber: manual resmi Shizuku
+ * (shizuku.rikka.app/guide/setup) dan wiki Troubleshooting-nya.
+ */
+private const val XIAOMI_ADB_LIMIT =
+    "Gejala \"permission of adb is limited\": sebagian perintah ADB ditolak walau sudah pairing. " +
+        "Aktifkan \"Debugging USB (Setelan Keamanan)\" di Opsi Pengembang — sakelar terpisah dari " +
+        "\"Debugging USB\", perlu login Akun Mi dan kartu SIM terpasang. Setelah diubah, " +
+        "matikan-nyalakan Debugging Nirkabel lalu pair ulang."
+private const val OPPO_ADB_LIMIT =
+    "Gejala \"permission of adb is limited\": sebagian perintah ADB ditolak walau sudah pairing. " +
+        "Matikan \"Pemantauan izin\" (Permission monitoring) di Opsi Pengembang. Setelah diubah, " +
+        "matikan-nyalakan Debugging Nirkabel lalu pair ulang."
+private const val MEIZU_ADB_LIMIT =
+    "Gejala \"permission of adb is limited\": sebagian perintah ADB ditolak walau sudah pairing. " +
+        "Matikan \"Perlindungan pembayaran Flyme\" (Flyme payment protection) di Opsi Pengembang. " +
+        "Setelah diubah, matikan-nyalakan Debugging Nirkabel lalu pair ulang."
+
+/** Teks perbaikan batasan ADB untuk sebuah nama merk (mis. dari getprop ro.product.brand). Null kalau merk itu tidak dikenal punya batasan. */
+fun adbLimitForBrandName(name: String): String? {
+    val n = name.lowercase()
+    return when {
+        n.contains("xiaomi") || n.contains("redmi") || n.contains("poco") -> XIAOMI_ADB_LIMIT
+        n.contains("oppo") || n.contains("realme") || n.contains("oneplus") -> OPPO_ADB_LIMIT
+        n.contains("meizu") || n.contains("flyme") -> MEIZU_ADB_LIMIT
+        else -> null
+    }
+}
+
 enum class PhoneBrand(
     val title: String,
     val osName: String,
     val steps: List<String>,
     val tips: String? = null
 ) {
+    /** Perbaikan batasan ADB untuk merk ini, atau null kalau tidak ada batasan yang diketahui. */
+    val adbLimits: String?
+        get() = adbLimitForBrandName(title)
     XIAOMI(
         title = "Xiaomi / POCO",
         osName = "HyperOS / MIUI",
@@ -65,7 +101,7 @@ enum class PhoneBrand(
             "Kembali ke Pengaturan utama > Setelan Tambahan (Additional Settings) > Opsi Pengembang (Developer Options).",
             "Gulir ke bawah dan aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
         ),
-        tips = "⚠️ Wajib Xiaomi/POCO: Jika menu debloat butuh kontrol izin penuh, aktifkan juga 'Debugging USB' dan 'Debugging USB (Setelan Keamanan)' (perlu Akun Mi & kartu SIM terpasang). Catatan keamanan: opsi 'Setelan Keamanan' itu memberi izin install aplikasi & pemberian izin via ADB — aktifkan hanya saat butuh, matikan lagi setelah selesai."
+        tips = "Wajib Xiaomi/POCO: Jika menu debloat butuh kontrol izin penuh, aktifkan juga 'Debugging USB' dan 'Debugging USB (Setelan Keamanan)' (perlu Akun Mi & kartu SIM terpasang). Catatan keamanan: opsi 'Setelan Keamanan' itu memberi izin install aplikasi & pemberian izin via ADB — aktifkan hanya saat butuh, matikan lagi setelah selesai."
     ),
     SAMSUNG(
         title = "Samsung",
@@ -77,7 +113,7 @@ enum class PhoneBrand(
             "Kembali ke Pengaturan utama > scroll ke paling bawah > Pilihan Pengembang (Developer Options).",
             "Aktifkan tombol 'Debugging Nirkabel (Wireless Debugging)'."
         ),
-        tips = "💡 Pastikan Wi-Fi sudah tersambung agar tombol Debugging Nirkabel dapat diaktifkan."
+        tips = "Pastikan Wi-Fi sudah tersambung agar tombol Debugging Nirkabel dapat diaktifkan."
     ),
     OPPO_REALME(
         title = "OPPO / Realme",
@@ -89,7 +125,7 @@ enum class PhoneBrand(
             "Kembali ke Pengaturan > Pengaturan Tambahan / Sistem > Opsi Pengembang.",
             "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
         ),
-        tips = "💡 Pada ColorOS/Realme UI, jika tersedia opsi 'Nonaktifkan pemantauan izin', aktifkan agar eksekusi perintah ADB berjalan lancar."
+        tips = "Pada ColorOS/Realme UI, jika tersedia opsi 'Nonaktifkan pemantauan izin', aktifkan agar eksekusi perintah ADB berjalan lancar."
     ),
     ONEPLUS(
         title = "OnePlus",
@@ -100,7 +136,7 @@ enum class PhoneBrand(
             "Kembali ke Pengaturan > Sistem (System) > Opsi Pengembang.",
             "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
         ),
-        tips = "💡 Di OxygenOS, menu Opsi Pengembang kadang ada di Pengaturan > Sistem > Opsi Pengembang. Pastikan Wi-Fi sudah tersambung."
+        tips = "Di OxygenOS, menu Opsi Pengembang kadang ada di Pengaturan > Sistem > Opsi Pengembang. Pastikan Wi-Fi sudah tersambung."
     ),
     VIVO(
         title = "Vivo / iQOO",
@@ -112,7 +148,7 @@ enum class PhoneBrand(
             "Kembali ke Pengaturan > Sistem (System) > Opsi Pengembang.",
             "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
         ),
-        tips = "💡 Di beberapa tipe Vivo lama, menu Opsi Pengembang berada di Pengaturan > Pengelolaan Sistem."
+        tips = "Di beberapa tipe Vivo lama, menu Opsi Pengembang berada di Pengaturan > Pengelolaan Sistem."
     ),
     TRANSSION(
         title = "Infinix / Tecno",
@@ -123,7 +159,7 @@ enum class PhoneBrand(
             "Kembali ke Pengaturan > scroll ke bawah > Sistem (System) > Opsi Pengembang.",
             "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
         ),
-        tips = "💡 Pastikan Wi-Fi tersambung sebelum menyalakan sakelar Debugging Nirkabel."
+        tips = "Pastikan Wi-Fi tersambung sebelum menyalakan sakelar Debugging Nirkabel."
     ),
     PIXEL_STOCK(
         title = "Pixel / Stock",
@@ -134,7 +170,7 @@ enum class PhoneBrand(
             "Kembali ke Setelan > Sistem (System) > Opsi Pengembang.",
             "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
         ),
-        tips = "💡 Pada Android 11 ke atas, dialog pairing akan memancarkan sinyal mDNS yang langsung terbaca otomatis oleh DrxTool."
+        tips = "Pada Android 11 ke atas, dialog pairing akan memancarkan sinyal mDNS yang langsung terbaca otomatis oleh DrxTool."
     ),
     HUAWEI(
         title = "Huawei / Honor",
@@ -145,7 +181,17 @@ enum class PhoneBrand(
             "Kembali ke Pengaturan > Sistem & Pembaruan > Opsi Pengembang.",
             "Aktifkan 'Debugging Nirkabel' atau 'Debugging USB'."
         ),
-        tips = "💡 Jika opsi nirkabel tidak tersedia pada EMUI versi lama, gunakan kabel USB terlebih dahulu."
+        tips = "Jika opsi nirkabel tidak tersedia pada EMUI versi lama, gunakan kabel USB terlebih dahulu."
+    ),
+    MEIZU(
+        title = "Meizu",
+        osName = "Flyme",
+        steps = listOf(
+            "Buka Pengaturan (Settings) > Tentang Ponsel (About Phone).",
+            "Ketuk 'Nomor Versi (Build Number)' sebanyak 7 kali hingga mode pengembang aktif.",
+            "Kembali ke Pengaturan > Sistem (System) > Opsi Pengembang.",
+            "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
+        )
     ),
     STANDARD(
         title = "Standar / Lainnya",
@@ -156,7 +202,7 @@ enum class PhoneBrand(
             "Kembali ke Pengaturan > Sistem (System) > Opsi Pengembang.",
             "Aktifkan 'Debugging Nirkabel (Wireless Debugging)'."
         ),
-        tips = "💡 Kalau merk HP Anda tidak ada di daftar, pakai panduan standar ini — langkahnya sama di hampir semua Android 11+."
+        tips = "Kalau merk HP Anda tidak ada di daftar, pakai panduan standar ini — langkahnya sama di hampir semua Android 11+."
     )
 }
 
@@ -396,6 +442,36 @@ fun DeveloperOptionsGuideCard(
                                         color = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier.padding(start = 10.dp)
                                     )
+                                }
+                            }
+
+                            // Peringatan batasan ADB khusus merk ini (mis. Shizuku:
+                            // "permission of adb is limited"). Hanya muncul kalau merk
+                            // yang dipilih memang punya batasan yang diketahui.
+                            selectedBrand.adbLimits?.let { limit ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Warning,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFFB74D),
+                                        modifier = Modifier.size(18.dp).padding(top = 2.dp)
+                                    )
+                                    Column(modifier = Modifier.padding(start = 8.dp)) {
+                                        Text(
+                                            "Izin ADB dibatasi di merk ini",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            limit,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                 }
                             }
 
