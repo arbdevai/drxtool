@@ -417,3 +417,12 @@
   di HP sebelum percaya: pairing, auto-connect, debloat (uninstall/restore),
   Terminal, dan in-app updater. Kalau ada yang aneh (crash/NoClassDefFound),
   kemungkinan besar keep-rule kurang — tambah di proguard-rules.pro.
+- Pola gagal CI v1.4.2 (run 46322271200): push_branch.py lama hanya mengunggah
+  file yang sudah di-track (git diff) — file BARU (ConnectPrefs.kt + 8 file
+  unit test) tidak ikut ter-push, CI gagal "Unresolved reference".
+  Perbaikan: push_branch.py sekarang menggabungkan git diff + git ls-files
+  --others (file baru), kecuali .kotlin/, app/build/, .gradle/, .idea/.
+  Juga: lint job gagal karena 1 error QueryAllPackagesPermission — itu
+  memang disengaja (inti app adalah membaca semua paket), di-suppress di
+  AndroidManifest dengan tools:ignore + komentar. 49 warning lint lainnya
+  dibiarkan (job lint continue-on-error).
