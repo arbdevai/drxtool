@@ -19,8 +19,8 @@ import com.arbdevai.drxtool.data.StorageInfo
  *   audio, dokumen, stiker, status yang sudah dilihat, database dan
  *   cadangan lokal. Database/cadangan ditandai hati-hati (bukan default
  *   tercentang) karena menghapusnya menghilangkan kemampuan restore chat.
- * - File besar (>50 MB, di luar Android/* dan WhatsApp).
- * - File APK di penyimpanan (di luar Android/*).
+ * - File besar (>50 MB, di luar folder Android dan WhatsApp).
+ * - File APK di penyimpanan (di luar folder Android).
  * - Thumbnail DCIM/Pictures (dibuat ulang otomatis oleh sistem).
  * - Folder kosong (maks. 3 level di bawah /sdcard).
  *
@@ -231,7 +231,7 @@ class DiskAnalyzer(private val adb: AdbRepository) {
         val defaultSelected: Boolean
     )
 
-    /** File >50 MB di luar Android/* (data aplikasi) dan WhatsApp. */
+    /** File >50 MB di luar folder Android (data aplikasi) dan WhatsApp. */
     private suspend fun scanLargeFiles(): JunkCategory? {
         val out = adb.runShell(
             "find /sdcard -maxdepth 5 -type f -size +50M " +
@@ -266,7 +266,7 @@ class DiskAnalyzer(private val adb: AdbRepository) {
         )
     }
 
-    /** File .apk di penyimpanan (maks. 3 level, di luar Android/*). */
+    /** File .apk di penyimpanan (maks. 3 level, di luar folder Android). */
     private suspend fun scanApks(): JunkCategory? {
         val out = adb.runShell(
             "find /sdcard -maxdepth 3 -name '*.apk' -type f " +

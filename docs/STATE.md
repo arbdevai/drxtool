@@ -502,3 +502,9 @@
   ada); centang satu item kecil lalu hapus dan pastikan filenya hilang
   dan angkanya terbarui; WhatsApp Database TIDAK boleh tercentang
   default.
+- Pola gagal CI v1.4.4 (run 46350307312): "Unclosed comment" di
+  DiskAnalyzer.kt — komentar blok Kotlin BERSARANG: menulis `Android/*`
+  di dalam KDoc membuka komentar baru, dan `*/` penutup hanya menutup
+  yang dalam. Jangan pernah menulis `/*` di dalam komentar blok
+  (tulis "folder Android", bukan "Android/*"). verify_kotlin_syntax.py
+  tidak menangkap ini — hanya compiler yang menangkap.
