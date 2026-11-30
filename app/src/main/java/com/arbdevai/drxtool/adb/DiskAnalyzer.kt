@@ -194,8 +194,13 @@ class DiskAnalyzer(private val adb: AdbRepository) {
             val lsOut = adb.runShell(
                 "ls -d ${candidates.joinToString(" ") { "'$it'" }} 2>/dev/null"
             )
-            val base = if (lsOut.success) whatsappBaseDir(lsOut.output) else null
-                ?: continue
+            // JANGAN tulis `if (sukses) f() else null ?: continue`: cabang
+            // else menyerap Elvis-nya, jadi saat ls sukses tapi kosong
+            // (WhatsApp Business tidak terpasang) base jadi null tanpa
+            // continue — lalu ter-interpolasi jadi string "null" dan
+            // perintah du jalan dengan path 'null/Media/...' (log v1.4.4).
+            if (!lsOut.success) continue
+            val base = whatsappBaseDir(lsOut.output) ?: continue
             val quoted = subfolders.joinToString(" ") { "'$base/${it.relative}'" }
             val duOut = adb.runShell("du -sk $quoted 2>/dev/null")
             if (!duOut.success) continue

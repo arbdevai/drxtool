@@ -3,7 +3,7 @@ package com.arbdevai.drxtool.data
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
-import com.arbdevai.drxtool.adb.isSystemApkPath
+import com.arbdevai.drxtool.adb.resolveIsSystem
 import java.io.File
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -15,7 +15,10 @@ object PackageRepository {
         uninstalledUser0: Set<String> = emptySet(),
         /** Path APK paket yang di-uninstall (dari `pm list packages -f -u`):
          *  dipakai untuk menentukan isSystem tanpa menebak. */
-        uninstalledPaths: Map<String, String> = emptyMap()
+        uninstalledPaths: Map<String, String> = emptyMap(),
+        /** Paket sistem dari `pm list packages -s` (null = tidak ada,
+         *  fallback ke tebakan dari path APK). */
+        systemPackages: Set<String>? = null
     ): List<AppPackage> = withContext(Dispatchers.IO) {
         val infos = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0))
@@ -53,8 +56,10 @@ object PackageRepository {
         // Paket yang sudah di-uninstall user 0 tidak muncul di PackageManager,
         // tambahkan dari daftar ADB agar bisa di-restore. Label diambil dari
         // katalog kalau ada, kalau tidak dirapikan dari nama paket (bukan
-        // nama mentah). isSystem ditentukan dari path APK sebenarnya, bukan
-        // ditebak true — aplikasi user yang di-uninstall bukan aplikasi sistem.
+        // nama mentah). isSystem dibaca dari `pm list packages -s` kalau
+        // ada — tebakan dari path APK salah untuk aplikasi sistem yang sudah
+        // di-update via Play Store (APK pindah ke /data/app) dan untuk paket
+        // hantu yang APK-nya sudah tidak ada (path kosong).
         for (pkg in uninstalledUser0) {
             if (pkg !in installedNames) {
                 val info = BloatCatalog.infoFor(pkg)
@@ -66,7 +71,7 @@ object PackageRepository {
                         // Docs"), kalau tidak dirapikan dari nama paket.
                         label = info?.note ?: prettyLabel(pkg),
                         versionName = "",
-                        isSystem = path.isNotEmpty() && isSystemApkPath(path),
+                        isSystem = resolveIsSystem(pkg, systemPackages, path),
                         isEnabled = false,
                         apkSizeBytes = 0L,
                         isUninstalledUser0 = true,

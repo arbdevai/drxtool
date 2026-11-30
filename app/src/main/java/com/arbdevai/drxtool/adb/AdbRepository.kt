@@ -283,6 +283,17 @@ class AdbRepository(private val context: Context) {
             .toSet()
     }
 
+    /** Paket sistem menurut PackageManager sendiri (`pm list packages -s`).
+     *  Ini pembacaan flag yang akurat: FLAG_SYSTEM dibaca dari database
+     *  paket, bukan ditebak dari lokasi APK. Aplikasi sistem yang sudah
+     *  di-update via Play Store APK-nya pindah ke /data/app — kalau flag
+     *  dibaca dari path, aplikasi itu salah dikira aplikasi user. */
+    suspend fun listSystemPackages(): Set<String> {
+        val execOut = runShell("pm list packages -s --user 0")
+        if (!execOut.success) throw IllegalStateException("Gagal memuat daftar paket sistem: ${execOut.output.take(200)}")
+        return parsePackageNames(execOut.output)
+    }
+
     private suspend fun fetchApkSizes(paths: List<String>): Map<String, Long> {
         val result = mutableMapOf<String, Long>()
         for (chunk in paths.chunked(50)) {
@@ -317,6 +328,16 @@ class AdbRepository(private val context: Context) {
         if (!installedOut.success) throw IllegalStateException("Gagal memuat daftar paket terpasang: ${installedOut.output.take(200)}")
         val disabledOut = runShell("pm list packages -d --user 0")
         if (!disabledOut.success) throw IllegalStateException("Gagal memuat daftar paket nonaktif: ${disabledOut.output.take(200)}")
+        // Flag sistem dibaca dari `pm list packages -s` (akurat). Kalau
+        // panggilan itu gagal, fallback ke tebakan dari path APK supaya
+        // layar tetap termuat — satu panggilan gagal tidak boleh
+        // mengosongkan Debloat (pelajaran v1.4.3).
+        val systemPackages = try {
+            listSystemPackages()
+        } catch (e: Exception) {
+            DrxLogger.w("ADB", "pm list packages -s gagal, fallback ke path APK: ${e.message}")
+            null
+        }
         val pathsOut = runShell("pm list packages -f -u --user 0", timeoutMillis = 10_000)
         val paths = if (pathsOut.success) {
             parsePackagePaths(pathsOut.output)
@@ -333,7 +354,7 @@ class AdbRepository(private val context: Context) {
             AdbPackageInfo(
                 packageName = name,
                 apkPath = path,
-                isSystem = isSystemApkPath(path),
+                isSystem = resolveIsSystem(name, systemPackages, path),
                 isEnabled = name !in disabled,
                 isUninstalledUser0 = name !in installed,
                 apkSizeBytes = sizes[path] ?: 0L
@@ -342,7 +363,11 @@ class AdbRepository(private val context: Context) {
     }
 }
 
-/** True kalau path APK berada di partisi sistem (bukan /data/app). */
+/** True kalau path APK berada di partisi sistem (bukan /data/app).
+ *  HANYA fallback: aplikasi sistem yang sudah di-update via Play Store
+ *  APK-nya pindah ke /data/app, jadi tebakan dari path salah untuk
+ *  aplikasi itu. Kalau ada daftar sistem dari `pm list packages -s`,
+ *  pakai [resolveIsSystem] — itu yang akurat. */
 internal fun isSystemApkPath(path: String): Boolean =
     path.startsWith("/system/") ||
         path.startsWith("/product/") ||
@@ -350,6 +375,20 @@ internal fun isSystemApkPath(path: String): Boolean =
         path.startsWith("/system_ext/") ||
         path.startsWith("/apex/") ||
         path.startsWith("/oem/")
+
+/** Tentukan flag sistem sebuah paket. Kalau [systemPackages] ada (dari
+ *  `pm list packages -s`), itu sumber kebenaran — FLAG_SYSTEM dari
+ *  database paket, akurat walau APK sudah pindah ke /data/app karena
+ *  update Play Store, dan walau APK sudah tidak ada lagi (paket hantu
+ *  seperti gearhead yang path-nya kosong). Kalau null, fallback ke
+ *  tebakan dari path APK. */
+internal fun resolveIsSystem(
+    packageName: String,
+    systemPackages: Set<String>?,
+    apkPath: String
+): Boolean =
+    if (systemPackages != null) packageName in systemPackages
+    else isSystemApkPath(apkPath)
 
 /** Parse output `pm list packages` menjadi set nama paket. */
 internal fun parsePackageNames(output: String): Set<String> {
