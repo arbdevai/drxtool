@@ -1,6 +1,7 @@
 package com.arbdevai.drxtool.adb
 
 import com.arbdevai.drxtool.data.CleanResult
+import com.arbdevai.drxtool.data.DeepScanResult
 import com.arbdevai.drxtool.data.DiskScanResult
 import com.arbdevai.drxtool.data.JunkCategory
 import com.arbdevai.drxtool.data.JunkItem
