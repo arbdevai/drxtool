@@ -9,5 +9,6 @@ enum class DrxScreen {
     TERMINAL,
     CONNECT,
     HISTORY,
-    LOG
+    LOG,
+    DISK_ANALYZER
 }

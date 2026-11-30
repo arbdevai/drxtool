@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
@@ -480,12 +481,21 @@ fun HomeScreen(onNavigate: (DrxScreen) -> Unit) {
                 modifier = Modifier.weight(1f)
             )
         }
-        MenuCard(
-            title = "Log",
-            subtitle = "Salin error buat laporan bug",
-            icon = Icons.Filled.Article,
-            onClick = { onNavigate(DrxScreen.LOG) },
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MenuCard(
+                title = "Disk Analyzer",
+                subtitle = "Scan sampah & file besar",
+                icon = Icons.Filled.Storage,
+                onClick = { onNavigate(DrxScreen.DISK_ANALYZER) },
+                modifier = Modifier.weight(1f)
+            )
+            MenuCard(
+                title = "Log",
+                subtitle = "Salin error buat laporan bug",
+                icon = Icons.Filled.Article,
+                onClick = { onNavigate(DrxScreen.LOG) },
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }

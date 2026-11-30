@@ -61,6 +61,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.arbdevai.drxtool.adb.DiscoveredPairing
 import com.arbdevai.drxtool.adb.PairingNotificationManager
 import com.arbdevai.drxtool.ui.AdbViewModel
+import com.arbdevai.drxtool.ui.DiskViewModel
 import com.arbdevai.drxtool.ui.DrxScreen
 import com.arbdevai.drxtool.ui.HistoryViewModel
 import com.arbdevai.drxtool.ui.LogViewModel
@@ -68,6 +69,7 @@ import com.arbdevai.drxtool.ui.PackageViewModel
 import com.arbdevai.drxtool.ui.TerminalViewModel
 import com.arbdevai.drxtool.ui.components.DynamicIslandNotification
 import com.arbdevai.drxtool.ui.screens.ConnectScreen
+import com.arbdevai.drxtool.ui.screens.DiskAnalyzerScreen
 import com.arbdevai.drxtool.ui.screens.HistoryScreen
 import com.arbdevai.drxtool.ui.screens.HomeScreen
 import com.arbdevai.drxtool.ui.screens.LogScreen
@@ -240,6 +242,14 @@ class MainActivity : ComponentActivity() {
                                     DrxScreen.LOG -> {
                                         val vm: LogViewModel = viewModel()
                                         LogScreen(viewModel = vm, showMessage = showMessage)
+                                    }
+                                    DrxScreen.DISK_ANALYZER -> {
+                                        val vm: DiskViewModel = viewModel()
+                                        DiskAnalyzerScreen(
+                                            viewModel = vm,
+                                            showMessage = showMessage,
+                                            onOpenConnect = { screen = DrxScreen.CONNECT }
+                                        )
                                     }
                                 }
                             }
