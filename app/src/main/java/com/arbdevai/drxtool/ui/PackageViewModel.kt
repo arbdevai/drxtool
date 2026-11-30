@@ -90,9 +90,26 @@ class PackageViewModel(application: Application) : AndroidViewModel(application)
                         // Perangkat yang terhubung adalah perangkat ini sendiri:
                         // label + versi dari PackageManager lokal, set
                         // uninstalled-user-0 beserta path APK-nya dari ADB.
+                        // Flag sistem paket yang di-uninstall dibaca dari
+                        // `pm list packages -s` (akurat); kalau gagal,
+                        // fallback ke tebakan dari path APK.
                         _remoteHost.value = null
                         val uninstalledDetails = adb.listUninstalledUser0Details()
-                        _packages.value = PackageRepository.load(pm, uninstalledDetails.keys, uninstalledDetails)
+                        val systemPackages = try {
+                            adb.listSystemPackages()
+                        } catch (e: Exception) {
+                            com.arbdevai.drxtool.adb.DrxLogger.w(
+                                "Debloat",
+                                "pm list packages -s gagal, fallback ke path APK: ${e.message}"
+                            )
+                            null
+                        }
+                        _packages.value = PackageRepository.load(
+                            pm,
+                            uninstalledDetails.keys,
+                            uninstalledDetails,
+                            systemPackages
+                        )
                     } else {
                         // Perangkat lain: semua data dari shell ADB perangkat itu.
                         _remoteHost.value = adb.connectedHost

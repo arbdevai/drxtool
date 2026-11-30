@@ -549,6 +549,47 @@
   (tulis kata-katanya, bukan pola glob). Verifier lokal tidak menangkap
   ini — hanya compiler yang menangkap.
 - Versi: 1.4.5 / versionCode 18.
+
+## v1.4.6 — Flag Sistem dibaca dari pm, bukan dari path APK (2026-11-30)
+- Laporan user + log 13:37: koneksi ke 10.43.40.228 BUKAN loopback
+  (isLoopbackConnection hanya true untuk 127.0.0.1/localhost/::1),
+  jadi menu Debloat memakai jalur remote (listPackagesRemote) yang
+  membaca SEMUA flag sistem dari path APK (isSystemApkPath). Itu tidak
+  akurat: aplikasi sistem yang sudah di-update via Play Store APK-nya
+  pindah ke /data/app dan salah dikira aplikasi user (tanpa chip
+  "Sistem", masuk filter Pengguna, tampil "Aman dihapus"); paket hantu
+  yang APK-nya sudah tidak ada (path kosong, mis. gearhead) juga salah
+  dikira aplikasi user.
+- Perbaikan: flag sistem sekarang dibaca dari `pm list packages -s
+  --user 0` — FLAG_SYSTEM dari database paket, akurat walau APK sudah
+  pindah ke /data/app karena update maupun sudah tidak ada lagi.
+  Fungsi baru AdbRepository.listSystemPackages() + resolveIsSystem()
+  (pakai daftar -s kalau ada, fallback ke tebakan path kalau panggilan
+  -s gagal supaya layar tetap termuat). Dipakai di listPackagesRemote()
+  (semua paket) dan di PackageRepository.load() jalur loopback (paket
+  yang di-uninstall; yang terpasang sudah pakai FLAG_SYSTEM lokal).
+  Unit test baru di AdbParseTest (resolveIsSystem).
+- Bonus dari log yang sama: bug scanWhatsApp v1.4.4 — saat WhatsApp
+  Business tidak terpasang, `if (sukses) f() else null ?: continue`
+  membuat cabang else menyerap Elvis-nya, jadi base jadi null tanpa
+  continue dan ter-interpolasi jadi string "null" (log 13:37:46:
+  `du -sk 'null/Media/...'`). Diperbaiki jadi cek `!lsOut.success`
+  dulu, baru `whatsappBaseDir(...) ?: continue`. Aturan: jangan pernah
+  menulis `if (...) x else null ?: continue` — Elvis harus berdiri
+  sendiri setelah if selesai.
+- Catatan dari log (bukan bug, penjelasan): tiga paket hantu
+  (gearhead, pinterest, docs) muncul di `pm list packages -u` tapi
+  `install-existing` selalu gagal NameNotFoundException — APK-nya
+  sudah tidak ada di perangkat, jadi tidak bisa di-restore; restore
+  hanya bekerja untuk aplikasi sistem yang APK-nya masih di partisi
+  sistem. Pesan ramah v1.4.2 sudah menangani ini.
+- Versi: 1.4.6 / versionCode 19.
+- SMOKE TEST WAJIB di HP: buka Debloat (koneksi ke IP HP, bukan
+  loopback) — aplikasi sistem yang sudah di-update (Gmail, Maps,
+  YouTube, Docs) harus ber-chip "Sistem" dan masuk filter Sistem;
+  filter Pengguna tidak boleh berisi aplikasi Google bawaan; buka Disk
+  Analyzer dan pastikan tidak ada lagi perintah `du -sk 'null/...'`
+  di log.
 - SMOKE TEST WAJIB di HP: buka Disk Analyzer > Deep Scan — peta folder
   muncul (WhatsApp/Telegram/DCIM harus kelihatan ukurannya); tombol
   "Bersihkan cache sistem" membebaskan cache dan angkanya berubah;

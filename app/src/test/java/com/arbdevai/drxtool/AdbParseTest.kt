@@ -3,6 +3,7 @@ package com.arbdevai.drxtool
 import com.arbdevai.drxtool.adb.isSystemApkPath
 import com.arbdevai.drxtool.adb.parsePackageNames
 import com.arbdevai.drxtool.adb.parsePackagePaths
+import com.arbdevai.drxtool.adb.resolveIsSystem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,5 +49,40 @@ class AdbParseTest {
         assertTrue(isSystemApkPath("/oem/app/One.apk"))
         assertFalse(isSystemApkPath("/data/app/com.example.one/base.apk"))
         assertFalse(isSystemApkPath(""))
+    }
+
+    @Test
+    fun resolveIsSystemPrefersPmSystemListOverPath() {
+        val systemSet = setOf("com.google.android.apps.docs", "com.google.android.projection.gearhead")
+        // Aplikasi sistem yang sudah di-update via Play Store: APK di
+        // /data/app, tapi flag -s bilang sistem — harus sistem.
+        assertTrue(
+            resolveIsSystem(
+                "com.google.android.apps.docs",
+                systemSet,
+                "/data/app/com.google.android.apps.docs-abc/base.apk"
+            )
+        )
+        // Paket hantu (APK sudah tidak ada, path kosong) tapi ada di
+        // daftar sistem — harus sistem, bukan aplikasi user.
+        assertTrue(
+            resolveIsSystem("com.google.android.projection.gearhead", systemSet, "")
+        )
+        // Aplikasi user biasa tidak ada di daftar sistem — bukan sistem,
+        // walau path-nya kebetulan di partisi sistem tidak mungkin.
+        assertFalse(
+            resolveIsSystem(
+                "com.pinterest",
+                systemSet,
+                "/data/app/com.pinterest-xyz/base.apk"
+            )
+        )
+    }
+
+    @Test
+    fun resolveIsSystemFallsBackToPathWhenNoSystemList() {
+        assertTrue(resolveIsSystem("com.example.one", null, "/system/app/One.apk"))
+        assertFalse(resolveIsSystem("com.example.two", null, "/data/app/com.example.two/base.apk"))
+        assertFalse(resolveIsSystem("com.example.ghost", null, ""))
     }
 }
