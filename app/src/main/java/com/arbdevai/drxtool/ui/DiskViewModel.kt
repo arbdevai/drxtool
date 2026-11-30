@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.arbdevai.drxtool.DrxContainer
 import com.arbdevai.drxtool.adb.DiskAnalyzer
+import com.arbdevai.drxtool.data.DeepScanResult
 import com.arbdevai.drxtool.data.DiskScanResult
 import com.arbdevai.drxtool.data.HistoryEntry
 import com.arbdevai.drxtool.data.JunkItem
@@ -35,6 +36,12 @@ class DiskViewModel(application: Application) : AndroidViewModel(application) {
     /** True kalau pemindaian belum bisa jalan karena belum ada koneksi ADB. */
     private val _needsConnection = MutableStateFlow(false)
     val needsConnection: StateFlow<Boolean> = _needsConnection.asStateFlow()
+    private val _deepScanning = MutableStateFlow(false)
+    val deepScanning: StateFlow<Boolean> = _deepScanning.asStateFlow()
+    private val _deepResult = MutableStateFlow<DeepScanResult?>(null)
+    val deepResult: StateFlow<DeepScanResult?> = _deepResult.asStateFlow()
+    private val _trimming = MutableStateFlow(false)
+    val trimming: StateFlow<Boolean> = _trimming.asStateFlow()
 
     /** Pindai kalau belum pernah ada hasil dan tidak sedang memindai. */
     fun scanIfNeeded() {
@@ -67,6 +74,78 @@ class DiskViewModel(application: Application) : AndroidViewModel(application) {
             }
             _scanning.value = false
             _scanStage.value = ""
+        }
+    }
+
+    /** Deep Scan: peta penuh /sdcard + sampah tersembunyi + diagnosis
+     *  /data. Kalau scan biasa belum pernah jalan, jalankan dulu supaya
+     *  kategori sampah tersembunyi bisa digabung ke hasil yang sama. */
+    fun deepScan() {
+        viewModelScope.launch {
+            if (!adb.isConnected()) {
+                _needsConnection.value = true
+                return@launch
+            }
+            _needsConnection.value = false
+            _deepScanning.value = true
+            try {
+                if (_result.value == null) {
+                    val result = analyzer.scan { stage -> _scanStage.value = stage }
+                    _result.value = result
+                    _selectedPaths.value = result.categories
+                        .flatMap { it.items }
+                        .filter { it.selectedByDefault }
+                        .map { it.path }
+                        .toSet()
+                }
+                val deep = analyzer.deepScan { stage -> _scanStage.value = stage }
+                _deepResult.value = deep
+                // Gabung kategori sampah tersembunyi ke hasil scan.
+                val current = _result.value
+                if (current != null && deep.hiddenJunk.isNotEmpty()) {
+                    val merged = current.copy(
+                        categories = current.categories + deep.hiddenJunk
+                    )
+                    _result.value = merged
+                    val newDefaults = deep.hiddenJunk
+                        .flatMap { it.items }
+                        .filter { it.selectedByDefault }
+                        .map { it.path }
+                    _selectedPaths.value = _selectedPaths.value + newDefaults
+                }
+                _message.value = "Deep Scan selesai."
+            } catch (e: Exception) {
+                _message.value = "Deep Scan gagal: ${e.message}"
+                com.arbdevai.drxtool.adb.DrxLogger.e("Disk", "Deep Scan gagal: ${e.message}")
+            }
+            _deepScanning.value = false
+            _scanStage.value = ""
+        }
+    }
+
+    /** Bersihkan cache internal semua aplikasi (`pm trim-caches`),
+     *  lalu pindai ulang supaya angka langsung terbarui. */
+    fun trimCaches() {
+        viewModelScope.launch {
+            if (!adb.isConnected()) {
+                _needsConnection.value = true
+                return@launch
+            }
+            _trimming.value = true
+            try {
+                val freed = analyzer.trimCaches()
+                _message.value = if (freed == null) {
+                    "Gagal membersihkan cache sistem."
+                } else if (freed <= 0) {
+                    "Cache sistem sudah bersih — tidak ada yang bisa dibebaskan."
+                } else {
+                    "Cache sistem dibersihkan: ${PackageRepository.formatSize(freed)} dibebaskan."
+                }
+            } catch (e: Exception) {
+                _message.value = "Gagal membersihkan cache sistem: ${e.message}"
+            }
+            _trimming.value = false
+            scan()
         }
     }
 

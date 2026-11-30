@@ -1,10 +1,13 @@
 package com.arbdevai.drxtool
 
+import com.arbdevai.drxtool.adb.isLogDirName
 import com.arbdevai.drxtool.adb.isSafeToDelete
+import com.arbdevai.drxtool.adb.isTrashDirName
 import com.arbdevai.drxtool.adb.leftoverDirs
 import com.arbdevai.drxtool.adb.parseDfOutput
 import com.arbdevai.drxtool.adb.parseDuOutput
 import com.arbdevai.drxtool.adb.parseFindOutput
+import com.arbdevai.drxtool.adb.parseUsersOutput
 import com.arbdevai.drxtool.adb.whatsappBaseDir
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -85,6 +88,52 @@ class DiskAnalyzerTest {
         assertTrue(isSafeToDelete("/sdcard/Download/app.apk"))
         assertTrue(isSafeToDelete("/sdcard/DCIM/.thumbnails"))
         assertTrue(isSafeToDelete("/storage/emulated/0/Download/app.apk"))
+    }
+
+    @Test
+    fun parseUsersOutputKeepsOnlyOtherUsers() {
+        val output = """
+            Users:
+            	UserInfo{0:Owner:13} running
+            	UserInfo{10:Secure Folder:30} running
+            	UserInfo{11:Second Space:30}
+        """.trimIndent()
+        assertEquals(
+            listOf("10: Secure Folder", "11: Second Space"),
+            parseUsersOutput(output)
+        )
+    }
+
+    @Test
+    fun parseUsersOutputEmptyWhenOnlyOwner() {
+        assertEquals(
+            emptyList<String>(),
+            parseUsersOutput("Users:\n\tUserInfo{0:Owner:13} running\n")
+        )
+    }
+
+    @Test
+    fun isTrashDirNameAcceptsStrongMatchesOnly() {
+        assertTrue(isTrashDirName(".Trash"))
+        assertTrue(isTrashDirName("Trash"))
+        assertTrue(isTrashDirName(".trashBin"))
+        assertTrue(isTrashDirName("Recycle Bin"))
+        assertTrue(isTrashDirName(".recycle"))
+        assertFalse(isTrashDirName("TrashManager"))
+        assertFalse(isTrashDirName("mytrashphotos"))
+        assertFalse(isTrashDirName("DCIM"))
+    }
+
+    @Test
+    fun isLogDirNameRejectsCatalog() {
+        assertTrue(isLogDirName("log"))
+        assertTrue(isLogDirName("logs"))
+        assertTrue(isLogDirName("debug_log"))
+        assertTrue(isLogDirName("miui_log"))
+        assertFalse(isLogDirName("catalog"))
+        assertFalse(isLogDirName("dialog"))
+        assertFalse(isLogDirName("applog"))
+        assertFalse(isLogDirName("MIUI"))
     }
 
     @Test

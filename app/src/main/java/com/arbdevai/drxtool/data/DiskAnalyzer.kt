@@ -8,7 +8,13 @@ enum class JunkKind {
     LARGE_FILE,
     APK,
     THUMBNAIL,
-    EMPTY_FOLDER
+    EMPTY_FOLDER,
+    // Jenis tambahan dari Deep Scan.
+    TRASH,
+    LOG_FOLDER,
+    TELEGRAM_CACHE,
+    THUMBDATA,
+    OTA_ZIP
 }
 
 /** Satu item sampah yang bisa dihapus: satu path di penyimpanan.
@@ -56,4 +62,24 @@ data class DiskScanResult(
 data class CleanResult(
     val deletedPaths: List<String>,
     val failedPaths: List<String>
+)
+
+/** Hasil Deep Scan — cara kerja agen ADB: peta penuh /sdcard, sampah
+ *  tersembunyi yang tidak ketemu scan biasa, dan diagnosis /data.
+ *  [hiddenJunk] adalah kategori yang bisa dihapus (digabung ke hasil
+ *  scan biasa); [folderBreakdown] dan [systemDirs] hanya info
+ *  (bukan untuk dihapus sekali ketuk). */
+data class DeepScanResult(
+    /** Ukuran tiap entri di /sdcard (folder + file), urut terbesar. */
+    val folderBreakdown: List<Pair<String, Long>>,
+    /** Kategori sampah tersembunyi yang bisa dihapus. */
+    val hiddenJunk: List<JunkCategory>,
+    /** Subfolder /data yang bisa dibaca shell, beserta ukurannya. */
+    val systemDirs: List<Pair<String, Long>>,
+    /** Subfolder /data yang dicoba tapi tidak bisa dibaca (perlu root). */
+    val unreadableSystemDirs: List<String>,
+    /** Profil Android lain yang terdeteksi (Secure Folder / Second
+     *  Space / profil kerja) — penyimpanannya tidak terlihat dari
+     *  profil utama. */
+    val otherUsers: List<String>
 )

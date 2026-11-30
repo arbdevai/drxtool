@@ -508,3 +508,43 @@
   yang dalam. Jangan pernah menulis `/*` di dalam komentar blok
   (tulis "folder Android", bukan "Android/*"). verify_kotlin_syntax.py
   tidak menangkap ini — hanya compiler yang menangkap.
+
+## v1.4.5 — Deep Scan (2026-11-30)
+- Latar: user menjelaskan kasus "HP sudah kosong, semua APK dihapus,
+  tapi penyimpanan penuh" — dulu ditanganinya dengan agen AI yang
+  men-scan HP satunya lewat ADB. Koreksi atas klaim sebelumnya: agen
+  itu kerjanya lewat `adb shell`, dan DrxTool adalah klien ADB yang
+  sama (perintah sama, UID 2000 sama), jadi playbook-nya bisa
+  direplikasi dari dalam aplikasi. Deep Scan mereplikasi playbook itu.
+- Isi Deep Scan (tombol di layar Disk Analyzer, hasil digabung ke
+  scan biasa): (1) peta /sdcard — ukuran tiap entri tingkat atas
+  (`ls -A` + `du -sk`, 15 terbesar, hanya info, bukan untuk dihapus
+  sekali ketuk); (2) tong sampah tersembunyi (find *trash*/*recycle*
+  + .Trash, predikat nama diketatkan di Kotlin supaya folder aplikasi
+  mirip tidak ikut terhapus, default tercentang); (3) folder log di
+  /sdcard (mis. MIUI/debug_log; predikat menolak "catalog" yang
+  berakhiran "log" tapi bukan log); (4) cache Telegram lokasi lama +
+  baru (default tidak tercentang, catatan "bisa diunduh ulang");
+  (5) file .thumbdata* (default tercentang); (6) file .zip >200 MB
+  (paket update/OTA ketinggalan, default tidak tercentang).
+- Diagnosis sistem: probe `du -sk` pada /data/log, /data/tombstones,
+  /data/anr, /data/system/dropbox, /data/ota_package, /data/fota,
+  /data/dalvik-cache, /data/misc, /data/cache, /data/app — yang bisa
+  dibaca shell dilaporkan ukurannya, yang tidak bisa dibaca dilaporkan
+  sebagai "tidak bisa dibaca tanpa root". `pm list users` mendeteksi
+  profil lain (Secure Folder / Second Space / profil kerja) dengan
+  peringatan bahwa penyimpanannya tidak terlihat dari profil utama.
+- Tombol "Bersihkan cache sistem": `pm trim-caches` dengan target
+  ruang kosong sekarang + 1 GB (timeout 120 detik), lalu laporkan byte
+  yang dibebaskan dan pindai ulang.
+- Batasan jujur (tetap): baca langsung /data/data, dalvik-cache yang
+  tidak bisa dibaca shell, dan isi profil lain tetap tidak bisa tanpa
+  root — Deep Scan melaporkan apa yang bisa dan tidak bisa dibaca,
+  bukan pura-pura bisa.
+- Unit test baru: parseUsersOutput, isTrashDirName, isLogDirName.
+- Versi: 1.4.5 / versionCode 18.
+- SMOKE TEST WAJIB di HP: buka Disk Analyzer > Deep Scan — peta folder
+  muncul (WhatsApp/Telegram/DCIM harus kelihatan ukurannya); tombol
+  "Bersihkan cache sistem" membebaskan cache dan angkanya berubah;
+  kartu Sistem menampilkan folder /data yang terbaca dan daftar yang
+  tidak bisa dibaca.
