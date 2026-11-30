@@ -2,17 +2,14 @@ package com.arbdevai.drxtool.adb
 
 import android.content.Context
 import java.io.ByteArrayOutputStream
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 sealed class AdbStatus {
     data object Disconnected : AdbStatus()
@@ -141,19 +138,19 @@ class AdbRepository(private val context: Context) {
         DrxLogger.i("ADB", "Kunci ADB dihapus, pairing ulang diperlukan.")
     }
 
-    suspend fun runShell(command: String): AdbOutcome = withContext(Dispatchers.IO) {
+    suspend fun runShell(command: String, timeoutMillis: Long = 30_000): AdbOutcome = withContext(Dispatchers.IO) {
         if (!manager.isConnected()) {
             DrxLogger.e("ADB", "runShell ditolak: belum terhubung. cmd=$command")
             return@withContext AdbOutcome(false, "Belum terhubung ke ADB. Pair dan connect dulu.")
         }
         DrxLogger.d("ADB", "shell: $command")
         try {
-            val output = withTimeout(TimeUnit.SECONDS.toMillis(30)) {
-                val stream = manager.openStream("shell:$command")
-                try {
-                    val input = stream.openInputStream()
-                    val buffer = ByteArrayOutputStream()
-                    val chunk = ByteArray(4096)
+            val stream = manager.openStream("shell:$command")
+            val output: String? = try {
+                val input = stream.openInputStream()
+                val buffer = ByteArrayOutputStream()
+                val chunk = ByteArray(4096)
+                val readJob = async {
                     // AdbStream melempar IOException "Stream closed." saat peer
                     // menutup stream, bukan mengembalikan -1. Perlakukan itu
                     // sebagai akhir output, bukan kegagalan.
@@ -165,9 +162,30 @@ class AdbRepository(private val context: Context) {
                     } catch (_: java.io.IOException) {
                     }
                     buffer.toString(Charsets.UTF_8.name()).trim()
-                } finally {
-                    try { stream.close() } catch (_: Exception) { }
                 }
+                // withTimeout SAJA tidak cukup (bug v1.4.2): input.read()
+                // adalah blocking socket read yang tidak merespons
+                // pembatalan coroutine — timeout 30 detik tidak pernah
+                // menembak, load() menggantung selamanya dan layar Debloat
+                // kosong. Kalau timeout, tutup stream: read() langsung lepas
+                // dengan IOException dan job selesai. Timeout dikembalikan
+                // sebagai AdbOutcome gagal (bukan dilempar), supaya tidak
+                // perlu mengonstruksi TimeoutCancellationException.
+                val result = withTimeoutOrNull(timeoutMillis) { readJob.await() }
+                if (result == null) {
+                    try { stream.close() } catch (_: Exception) { }
+                    withTimeoutOrNull(5_000) { readJob.join() }
+                    null
+                } else {
+                    result
+                }
+            } finally {
+                try { stream.close() } catch (_: Exception) { }
+            }
+            if (output == null) {
+                val msg = "Eksekusi gagal: timeout ${timeoutMillis / 1000} detik"
+                DrxLogger.e("ADB", "$msg (cmd=$command)")
+                return@withContext AdbOutcome(false, msg)
             }
             lastOutput = output
             if (output.length > 300) {
@@ -178,15 +196,9 @@ class AdbRepository(private val context: Context) {
                 DrxLogger.d("ADB", "shell ok (tanpa output)")
             }
             AdbOutcome(true, output)
-        } catch (t: TimeoutCancellationException) {
-            // Timeout 30 detik memang sengaja dijadikan error yang terlihat
-            // user (bukan hang), tapi CancellationException lain (mis. scope
-            // dibatalkan saat layar ditinggalkan) harus diteruskan, bukan
-            // ditelan jadi AdbOutcome gagal.
-            val msg = "Eksekusi gagal: timeout 30 detik"
-            DrxLogger.e("ADB", "$msg (cmd=$command)")
-            AdbOutcome(false, msg)
         } catch (t: CancellationException) {
+            // Scope dibatalkan (mis. layar ditinggalkan) harus diteruskan,
+            // bukan ditelan jadi AdbOutcome gagal.
             throw t
         } catch (t: Throwable) {
             val msg = "Eksekusi gagal: ${t.message ?: t.javaClass.simpleName}"
@@ -229,27 +241,37 @@ class AdbRepository(private val context: Context) {
 
     /** Paket yang di-uninstall untuk user 0 beserta path APK-nya (dari
      *  `pm list packages -f -u`). Path dipakai layar Debloat untuk label &
-     *  isSystem tanpa menebak. Tiga pemanggilan shell dijalankan paralel.
+     *  isSystem tanpa menebak.
+     *
+     *  Panggilan shell dijalankan BERURUTAN, bukan paralel (v1.4.3): tiga
+     *  stream paralel di v1.4.2 membuat `pm list packages -f -u` macet
+     *  tanpa pernah selesai di Pixel 9 Pro XL — load() menggantung, layar
+     *  Debloat kosong. Berurutan terbukti jalan di v1.4.1 (hanya ~1 detik
+     *  lebih lambat).
      *
      *  Gagal memuat daftar paket adalah error (lempar exception), bukan set
      *  kosong: set kosong yang diam-diam akan menempel label "Di-uninstall"
-     *  yang salah dan menyembunyikan kegagalan koneksi. */
+     *  yang salah dan menyembunyikan kegagalan koneksi. Pengecualian: path
+     *  APK (-f) cuma pengaya — kalau panggilan itu gagal, daftar TETAP
+     *  dimuat dengan path kosong, supaya satu panggilan yang macet tidak
+     *  mengosongkan seluruh layar Debloat. */
     suspend fun listUninstalledUser0Details(): Map<String, String> = withContext(Dispatchers.IO) {
-        val (allOut, installedOut, pathsOut) = coroutineScope {
-            val allDeferred = async { runShell("pm list packages -u --user 0") }
-            val installedDeferred = async { runShell("pm list packages --user 0") }
-            val pathsDeferred = async { runShell("pm list packages -f -u --user 0") }
-            Triple(allDeferred.await(), installedDeferred.await(), pathsDeferred.await())
-        }
+        val allOut = runShell("pm list packages -u --user 0")
         if (!allOut.success) throw IllegalStateException("Gagal memuat daftar paket: ${allOut.output.take(200)}")
+        val installedOut = runShell("pm list packages --user 0")
         if (!installedOut.success) throw IllegalStateException("Gagal memuat daftar paket terpasang: ${installedOut.output.take(200)}")
-        if (!pathsOut.success) throw IllegalStateException("Gagal memuat path APK: ${pathsOut.output.take(200)}")
+        val pathsOut = runShell("pm list packages -f -u --user 0", timeoutMillis = 10_000)
+        val paths = if (pathsOut.success) {
+            parsePackagePaths(pathsOut.output)
+        } else {
+            DrxLogger.w("ADB", "pm list packages -f gagal, path APK kosong: ${pathsOut.output.take(200)}")
+            emptyMap()
+        }
         // `pm list packages -u` artinya SERTAKAN yang di-uninstall, bukan
         // HANYA yang di-uninstall. Yang benar: selisih daftar -u dengan
         // daftar terpasang biasa — logika yang sama dengan listPackagesRemote().
         val all = parsePackageNames(allOut.output)
         val installed = parsePackageNames(installedOut.output)
-        val paths = parsePackagePaths(pathsOut.output)
         (all - installed).associateWith { paths[it] ?: "" }
     }
 
@@ -285,23 +307,26 @@ class AdbRepository(private val context: Context) {
      * yang dirapikan di lapisan ViewModel.
      */
     suspend fun listPackagesRemote(): List<AdbPackageInfo> = withContext(Dispatchers.IO) {
-        // Empat pemanggilan shell dijalankan paralel (dulu berurutan, ~4x
-        // round-trip). Gagal memuat adalah error, bukan daftar kosong.
-        val (allOut, installedOut, disabledOut, pathsOut) = coroutineScope {
-            val allDeferred = async { runShell("pm list packages -u --user 0") }
-            val installedDeferred = async { runShell("pm list packages --user 0") }
-            val disabledDeferred = async { runShell("pm list packages -d --user 0") }
-            val pathsDeferred = async { runShell("pm list packages -f -u --user 0") }
-            listOf(allDeferred, installedDeferred, disabledDeferred, pathsDeferred).map { it.await() }
-        }
+        // Berurutan (v1.4.3): alasan sama seperti listUninstalledUser0Details
+        // — stream shell paralel di v1.4.2 bisa macet tanpa pernah selesai.
+        // Gagal memuat daftar inti adalah error, bukan daftar kosong; path
+        // APK (-f) gagal tetap dimuat dengan path kosong (lihat di atas).
+        val allOut = runShell("pm list packages -u --user 0")
         if (!allOut.success) throw IllegalStateException("Gagal memuat daftar paket: ${allOut.output.take(200)}")
+        val installedOut = runShell("pm list packages --user 0")
         if (!installedOut.success) throw IllegalStateException("Gagal memuat daftar paket terpasang: ${installedOut.output.take(200)}")
+        val disabledOut = runShell("pm list packages -d --user 0")
         if (!disabledOut.success) throw IllegalStateException("Gagal memuat daftar paket nonaktif: ${disabledOut.output.take(200)}")
-        if (!pathsOut.success) throw IllegalStateException("Gagal memuat path APK: ${pathsOut.output.take(200)}")
+        val pathsOut = runShell("pm list packages -f -u --user 0", timeoutMillis = 10_000)
+        val paths = if (pathsOut.success) {
+            parsePackagePaths(pathsOut.output)
+        } else {
+            DrxLogger.w("ADB", "pm list packages -f gagal, path APK kosong: ${pathsOut.output.take(200)}")
+            emptyMap()
+        }
         val all = parsePackageNames(allOut.output)
         val installed = parsePackageNames(installedOut.output)
         val disabled = parsePackageNames(disabledOut.output)
-        val paths = parsePackagePaths(pathsOut.output)
         val sizes = fetchApkSizes(paths.values.toList())
         all.map { name ->
             val path = paths[name] ?: ""

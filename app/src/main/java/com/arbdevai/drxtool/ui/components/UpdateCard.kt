@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -378,6 +379,172 @@ fun UpdateCard(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Tombol update ringkas di pojok kanan atas Home — ganti kartu UpdateCard
+ * yang memenuhi layar. Hanya menampilkan status singkat; ketuk untuk
+ * membuka dialog berisi UpdateCard lengkap (cek/unduh/pasang).
+ */
+@Composable
+fun UpdateButton(
+    state: UpdateState,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    when (state) {
+        is UpdateState.Available -> {
+            Button(
+                onClick = onClick,
+                modifier = modifier,
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Volt,
+                    contentColor = Color.Black
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    Icons.Filled.CloudDownload,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    state.versionName,
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
+        }
+        is UpdateState.Downloading -> {
+            OutlinedButton(
+                onClick = onClick,
+                modifier = modifier,
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    color = Volt,
+                    strokeWidth = 2.dp
+                )
+                Text(
+                    "%.0f%%".format(state.progress * 100),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
+        }
+        is UpdateState.ReadyToInstall -> {
+            Button(
+                onClick = onClick,
+                modifier = modifier,
+                shape = RoundedCornerShape(20.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = Volt,
+                    contentColor = Color.Black
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    Icons.Filled.InstallMobile,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    "Pasang",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
+        }
+        is UpdateState.Checking -> {
+            OutlinedButton(
+                onClick = onClick,
+                modifier = modifier,
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(14.dp),
+                    color = Volt,
+                    strokeWidth = 2.dp
+                )
+                Text(
+                    "Cek…",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
+        }
+        is UpdateState.Error -> {
+            OutlinedButton(
+                onClick = onClick,
+                modifier = modifier,
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    Icons.Filled.ErrorOutline,
+                    contentDescription = null,
+                    tint = Color(0xFFFF6B61),
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    "Gagal",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
+        }
+        is UpdateState.UpToDate -> {
+            OutlinedButton(
+                onClick = onClick,
+                modifier = modifier,
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    Icons.Filled.CheckCircle,
+                    contentDescription = null,
+                    tint = Volt,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    "v${state.currentVersion}",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
+        }
+        is UpdateState.Idle -> {
+            OutlinedButton(
+                onClick = onClick,
+                modifier = modifier,
+                shape = RoundedCornerShape(20.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+            ) {
+                Icon(
+                    Icons.Filled.SystemUpdate,
+                    contentDescription = null,
+                    tint = Volt,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    "v${BuildConfig.VERSION_NAME}",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
             }
         }
     }

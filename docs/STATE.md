@@ -426,3 +426,40 @@
   memang disengaja (inti app adalah membaca semua paket), di-suppress di
   AndroidManifest dengan tools:ignore + komentar. 49 warning lint lainnya
   dibiarkan (job lint continue-on-error).
+
+## v1.4.3 — Debloat kosong + updater jadi tombol (2026-11-30)
+- BUG LAPORAN USER (log 2026-11-30 06:39): setelah update ke v1.4.2 dan
+  connect berhasil, layar Debloat tidak menampilkan aplikasi dan kartu
+  Debloat di Home tetap "Hapus bloatware via ADB" (bloatCount 0). BUKAN
+  karena proses update belum selesai — update v1.4.2 terpasang sempurna
+  (updater + koneksi jalan). Akar masalah: `pm list packages -f -u`
+  dipanggil PARALEL dengan dua panggilan pm lain (baru di v1.4.2) dan tidak
+  pernah selesai — di log cuma ada 2 dari 3 "shell ok". Karena
+  listUninstalledUser0Details() menunggu ketiga async, load() menggantung
+  selamanya dan _loading tidak pernah false.
+- Pelajaran: withTimeout 30 detik di runShell TIDAK MENEMBAK untuk kasus
+  ini — input.read() adalah blocking socket read yang tidak merespons
+  pembatalan coroutine. Timeout yang benar harus menutup stream.
+- Perbaikan:
+  - runShell: baca output di async + withTimeoutOrNull; saat timeout,
+    stream ditutup (read() lepas dengan IOException) lalu
+    TimeoutCancellationException dilempar. Parameter timeoutMillis baru
+    (default 30 detik).
+  - listUninstalledUser0Details + listPackagesRemote: panggilan shell
+    kembali BERURUTAN (terbukti jalan di v1.4.1). Panggilan -f (pengaya
+    path APK) diberi timeout 10 detik + FALLBACK path kosong + log W —
+    satu panggilan yang macet tidak boleh mengosongkan seluruh layar.
+  - PackagesScreen: tombol "Muat ulang daftar" saat daftar benar-benar
+    kosong (bukan cuma filter tidak cocok).
+  - DrxLogger.w() baru.
+- Updater jadi tombol (permintaan user): UpdateCard full-width di Home
+  diganti UpdateButton kecil di pojok kanan atas (header, di samping
+  judul) — Idle/UpToDate tampilkan "vX.Y.Z", Available tampilkan versi
+  baru dengan latar Volt, Downloading tampilkan %, ReadyToInstall
+  tampilkan "Pasang". Ketuk tombol -> dialog berisi UpdateCard lengkap
+  (cek/unduh/pasang). UpdateManager.checkForUpdates mengabaikan ketukan
+  berulang saat sedang Checking (log user: tiga cek dalam 4 detik).
+- Versi: 1.4.3 / versionCode 16.
+- SMOKE TEST WAJIB di HP: buka Debloat setelah connect — daftar harus
+  muncul dalam <5 detik (bukan skeleton selamanya); Home harus tampil
+  "N paket bloat"; tombol update di pojok kanan atas membuka dialog.

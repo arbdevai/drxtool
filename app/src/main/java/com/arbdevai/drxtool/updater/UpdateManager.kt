@@ -67,6 +67,9 @@ class UpdateManager(private val context: Context) {
     }
 
     suspend fun checkForUpdates() = withContext(Dispatchers.IO) {
+        // Abaikan ketukan "Periksa" berulang saat pengecekan sedang jalan
+        // (log user 2026-11-30: tiga cek dalam 4 detik) — satu cek cukup.
+        if (_state.value is UpdateState.Checking) return@withContext
         _state.value = UpdateState.Checking
         try {
             cleanupOldDownloads()
