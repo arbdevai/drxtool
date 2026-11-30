@@ -463,3 +463,48 @@
 - SMOKE TEST WAJIB di HP: buka Debloat setelah connect — daftar harus
   muncul dalam <5 detik (bukan skeleton selamanya); Home harus tampil
   "N paket bloat"; tombol update di pojok kanan atas membuka dialog.
+
+## v1.4.4 — Disk Analyzer (2026-11-30)
+- Fitur baru (permintaan user): Disk Analyzer — pindai sampah di
+  penyimpanan lewat shell ADB, dengan detail per item dan hapus yang
+  dipilih. Kategori: sisa data aplikasi (folder Android/data|obb|media
+  yang paketnya sudah tidak terpasang), cache aplikasi per paket,
+  WhatsApp + WhatsApp Business (gambar/video terkirim, pesan suara,
+  audio, dokumen, stiker, status dilihat, database, cadangan lokal),
+  file besar >50 MB (di luar Android/* dan WhatsApp), file APK,
+  thumbnail DCIM/Pictures, folder kosong.
+- Keamanan hapus: pengaman ganda — isSafeToDelete() hanya mengizinkan
+  path di bawah /sdcard dengan kedalaman minimal 2 segmen dan bukan
+  folder tingkat atas yang dilindungi; clean() memverifikasi dengan
+  `ls -d` setelah `rm -rf`. Default centang hanya yang aman dan jelas
+  sampah (sisa data, cache, thumbnail, folder kosong, status WA);
+  media WA, file besar dan APK default TIDAK tercentang; database dan
+  cadangan WA ditandai "Hati-hati" (hapus = chat lama tidak bisa
+  di-restore dari cadangan lokal). Konfirmasi dialog sebelum hapus,
+  hasil hapus dicatat ke Riwayat, lalu pindai ulang otomatis.
+- Batasan jujur: /data/data TIDAK bisa dipindai — shell UID 2000 tidak
+  punya izin baca data privat aplikasi lain. Ditulis di layar, bukan
+  disembunyikan.
+- Teknis: DiskAnalyzer (adb/) — semua panggilan shell berurutan,
+  `du -sk` (portabel; -b belum tentu didukung toybox), `find
+  -maxdepth` untuk file besar/APK/folder kosong; parser murni
+  (parseDfOutput, parseDuOutput, parseFindOutput, leftoverDirs,
+  whatsappBaseDir, isSafeToDelete) diuji unit test
+  (DiskAnalyzerTest, 11 test). DiskViewModel + DiskAnalyzerScreen
+  (LazyColumn: ringkasan storage + progress, kartu total sampah Volt,
+  kategori expandable dengan checkbox per item + pilih-semua, tombol
+  hapus dengan total ukuran). DrxScreen.DISK_ANALYZER baru, kartu menu
+  di Home (sebaris dengan Log), bottom nav tetap 4 item.
+- Versi: 1.4.4 / versionCode 17.
+- SMOKE TEST WAJIB di HP: buka Disk Analyzer setelah connect — pindai
+  selesai dan kategori muncul (sisa data aplikasi yang sudah
+  di-uninstall harus ketemu, mis. gearhead/docs kalau foldernya masih
+  ada); centang satu item kecil lalu hapus dan pastikan filenya hilang
+  dan angkanya terbarui; WhatsApp Database TIDAK boleh tercentang
+  default.
+- Pola gagal CI v1.4.4 (run 46350307312): "Unclosed comment" di
+  DiskAnalyzer.kt — komentar blok Kotlin BERSARANG: menulis `Android/*`
+  di dalam KDoc membuka komentar baru, dan `*/` penutup hanya menutup
+  yang dalam. Jangan pernah menulis `/*` di dalam komentar blok
+  (tulis "folder Android", bukan "Android/*"). verify_kotlin_syntax.py
+  tidak menangkap ini — hanya compiler yang menangkap.

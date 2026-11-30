@@ -1,0 +1,461 @@
+package com.arbdevai.drxtool.adb
+
+import com.arbdevai.drxtool.data.CleanResult
+import com.arbdevai.drxtool.data.DiskScanResult
+import com.arbdevai.drxtool.data.JunkCategory
+import com.arbdevai.drxtool.data.JunkItem
+import com.arbdevai.drxtool.data.JunkKind
+import com.arbdevai.drxtool.data.PackageRepository
+import com.arbdevai.drxtool.data.StorageInfo
+
+/**
+ * Disk Analyzer: memindai sampah di penyimpanan lewat shell ADB.
+ *
+ * Yang dipindai (semua di /sdcard, yang bisa dibaca shell UID 2000):
+ * - Sisa data aplikasi: folder di Android/data|obb|media yang nama
+ *   paketnya sudah tidak terpasang lagi.
+ * - Cache aplikasi: Android/data/<pkg>/cache per aplikasi.
+ * - WhatsApp (dan WhatsApp Business): media terkirim, pesan suara,
+ *   audio, dokumen, stiker, status yang sudah dilihat, database dan
+ *   cadangan lokal. Database/cadangan ditandai hati-hati (bukan default
+ *   tercentang) karena menghapusnya menghilangkan kemampuan restore chat.
+ * - File besar (>50 MB, di luar folder Android dan WhatsApp).
+ * - File APK di penyimpanan (di luar folder Android).
+ * - Thumbnail DCIM/Pictures (dibuat ulang otomatis oleh sistem).
+ * - Folder kosong (maks. 3 level di bawah /sdcard).
+ *
+ * /data/data TIDAK bisa dipindai: shell tidak punya izin baca data
+ * privat aplikasi lain. Itu batasan ADB, bukan bug.
+ *
+ * Semua panggilan shell BERURUTAN (pelajaran v1.4.2: stream paralel
+ * bisa macet). Setiap tahap defensif: kalau satu perintah gagal,
+ * kategorinya kosong dan pemindaian lanjut ke tahap berikut.
+ */
+class DiskAnalyzer(private val adb: AdbRepository) {
+
+    /** Ringkasan penyimpanan dari `df -k /storage/emulated/0`. */
+    suspend fun getStorageInfo(): StorageInfo? {
+        val out = adb.runShell("df -k /storage/emulated/0")
+        if (!out.success) return null
+        return parseDfOutput(out.output)
+    }
+
+    /** Satu kali pemindaian penuh. [onStage] dipanggil dengan nama tahap
+     *  yang sedang berjalan, supaya UI bisa menampilkan progres. */
+    suspend fun scan(onStage: (String) -> Unit = {}): DiskScanResult {
+        onStage("Memeriksa penyimpanan…")
+        val storage = try {
+            getStorageInfo()
+        } catch (e: Exception) {
+            DrxLogger.w("Disk", "df gagal: ${e.message}")
+            null
+        }
+
+        onStage("Memuat daftar paket terpasang…")
+        val installed = try {
+            val out = adb.runShell("pm list packages --user 0")
+            if (out.success) parsePackageNames(out.output) else emptySet()
+        } catch (e: Exception) {
+            DrxLogger.w("Disk", "pm list packages gagal: ${e.message}")
+            emptySet()
+        }
+
+        val categories = mutableListOf<JunkCategory>()
+
+        onStage("Memindai sisa data aplikasi…")
+        scanLeftover(installed)?.let { categories.add(it) }
+
+        onStage("Memindai cache aplikasi…")
+        scanCache()?.let { categories.add(it) }
+
+        onStage("Memindai WhatsApp…")
+        scanWhatsApp()?.let { categories.add(it) }
+
+        onStage("Mencari file besar…")
+        scanLargeFiles()?.let { categories.add(it) }
+
+        onStage("Mencari file APK…")
+        scanApks()?.let { categories.add(it) }
+
+        onStage("Memindai thumbnail & folder kosong…")
+        scanThumbnails()?.let { categories.add(it) }
+        scanEmptyFolders()?.let { categories.add(it) }
+
+        return DiskScanResult(storage = storage, categories = categories)
+    }
+
+    /** Sisa data aplikasi: folder Android/data|obb|media yang paketnya
+     *  sudah tidak terpasang. Aman dihapus — aplikasinya sudah tidak ada. */
+    private suspend fun scanLeftover(installed: Set<String>): JunkCategory? {
+        val items = mutableListOf<JunkItem>()
+        val parents = listOf(
+            "/sdcard/Android/data" to "Android/data",
+            "/sdcard/Android/obb" to "Android/obb",
+            "/sdcard/Android/media" to "Android/media"
+        )
+        for ((dir, shortParent) in parents) {
+            val out = adb.runShell("ls -1 $dir 2>/dev/null")
+            if (!out.success) continue
+            val leftover = leftoverDirs(parseFindOutput(out.output), installed)
+            if (leftover.isEmpty()) continue
+            for (chunk in leftover.chunked(25)) {
+                val paths = chunk.map { "$dir/$it" }
+                val duOut = adb.runShell("du -sk ${paths.joinToString(" ") { "'$it'" }} 2>/dev/null")
+                if (!duOut.success) continue
+                for ((path, size) in parseDuOutput(duOut.output)) {
+                    val pkg = path.substringAfterLast("/")
+                    items.add(
+                        JunkItem(
+                            path = path,
+                            label = PackageRepository.prettyLabel(pkg),
+                            detail = "Sisa data di $shortParent • $pkg",
+                            sizeBytes = size,
+                            kind = JunkKind.LEFTOVER,
+                            safeToDelete = true,
+                            selectedByDefault = true
+                        )
+                    )
+                }
+            }
+        }
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.LEFTOVER,
+            title = "Sisa data aplikasi",
+            items = items.sortedByDescending { it.sizeBytes }
+        )
+    }
+
+    /** Cache aplikasi per paket (Android/data/<pkg>/cache). */
+    private suspend fun scanCache(): JunkCategory? {
+        val out = adb.runShell("du -sk /sdcard/Android/data/*/cache 2>/dev/null")
+        if (!out.success) return null
+        val items = parseDuOutput(out.output)
+            .filter { it.second > 0 }
+            .map { (path, size) ->
+                val pkg = path.removePrefix("/sdcard/Android/data/").substringBefore("/")
+                JunkItem(
+                    path = path,
+                    label = PackageRepository.prettyLabel(pkg),
+                    detail = "Cache • $pkg",
+                    sizeBytes = size,
+                    kind = JunkKind.CACHE,
+                    safeToDelete = true,
+                    selectedByDefault = true
+                )
+            }
+            .sortedByDescending { it.sizeBytes }
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.CACHE,
+            title = "Cache aplikasi",
+            items = items
+        )
+    }
+
+    /** WhatsApp dan WhatsApp Business: hanya subfolder sampah yang
+     *  dihitung (media terkirim, pesan suara, status, database, dst),
+     *  bukan seluruh folder WhatsApp — gambar/video yang diterima
+     *  adalah konten user, bukan sampah. */
+    private suspend fun scanWhatsApp(): JunkCategory? {
+        val items = mutableListOf<JunkItem>()
+        val apps = listOf(
+            "WhatsApp" to listOf(
+                "/sdcard/Android/media/com.whatsapp/WhatsApp",
+                "/sdcard/WhatsApp"
+            ),
+            "WhatsApp Business" to listOf(
+                "/sdcard/Android/media/com.whatsapp.w4b/WhatsApp Business",
+                "/sdcard/WhatsApp Business"
+            )
+        )
+        // (subfolder relatif, label, aman dihapus, catatan, default centang)
+        val subfolders = listOf(
+            Subfolder("Media/WhatsApp Images/Sent", "Gambar terkirim", true, "", false),
+            Subfolder("Media/WhatsApp Video/Sent", "Video terkirim", true, "", false),
+            Subfolder("Media/WhatsApp Voice Notes", "Pesan suara", true, "", false),
+            Subfolder("Media/WhatsApp Audio", "Audio", true, "", false),
+            Subfolder("Media/WhatsApp Documents", "Dokumen", true, "", false),
+            Subfolder("Media/WhatsApp Stickers", "Stiker", true, "", false),
+            Subfolder("Media/.Statuses", "Status yang dilihat", true, "", true),
+            Subfolder(
+                "Databases", "Database chat (cadangan)", false,
+                "Berisi cadangan chat. Dihapus berarti chat lama tidak bisa di-restore dari cadangan lokal.",
+                false
+            ),
+            Subfolder(
+                "Backups", "Cadangan lokal", false,
+                "Cadangan chat lokal. Dihapus berarti chat lama tidak bisa di-restore dari cadangan lokal.",
+                false
+            )
+        )
+        for ((appLabel, candidates) in apps) {
+            val lsOut = adb.runShell(
+                "ls -d ${candidates.joinToString(" ") { "'$it'" }} 2>/dev/null"
+            )
+            val base = if (lsOut.success) whatsappBaseDir(lsOut.output) else null
+                ?: continue
+            val quoted = subfolders.joinToString(" ") { "'$base/${it.relative}'" }
+            val duOut = adb.runShell("du -sk $quoted 2>/dev/null")
+            if (!duOut.success) continue
+            for ((path, size) in parseDuOutput(duOut.output)) {
+                val sub = subfolders.firstOrNull { path == "$base/${it.relative}" }
+                    ?: continue
+                items.add(
+                    JunkItem(
+                        path = path,
+                        label = "$appLabel • ${sub.label}",
+                        detail = path,
+                        sizeBytes = size,
+                        kind = JunkKind.WHATSAPP,
+                        safeToDelete = sub.safe,
+                        note = sub.note,
+                        selectedByDefault = sub.defaultSelected
+                    )
+                )
+            }
+        }
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.WHATSAPP,
+            title = "WhatsApp",
+            items = items.sortedByDescending { it.sizeBytes }
+        )
+    }
+
+    private data class Subfolder(
+        val relative: String,
+        val label: String,
+        val safe: Boolean,
+        val note: String,
+        val defaultSelected: Boolean
+    )
+
+    /** File >50 MB di luar folder Android (data aplikasi) dan WhatsApp. */
+    private suspend fun scanLargeFiles(): JunkCategory? {
+        val out = adb.runShell(
+            "find /sdcard -maxdepth 5 -type f -size +50M " +
+                "-not -path '*/Android/*' -not -path '*WhatsApp*' 2>/dev/null"
+        )
+        if (!out.success) return null
+        val paths = parseFindOutput(out.output).take(100)
+        if (paths.isEmpty()) return null
+        val items = mutableListOf<JunkItem>()
+        for (chunk in paths.chunked(25)) {
+            val duOut = adb.runShell("du -sk ${chunk.joinToString(" ") { "'$it'" }} 2>/dev/null")
+            if (!duOut.success) continue
+            for ((path, size) in parseDuOutput(duOut.output)) {
+                items.add(
+                    JunkItem(
+                        path = path,
+                        label = path.substringAfterLast("/"),
+                        detail = path,
+                        sizeBytes = size,
+                        kind = JunkKind.LARGE_FILE,
+                        safeToDelete = true,
+                        selectedByDefault = false
+                    )
+                )
+            }
+        }
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.LARGE_FILE,
+            title = "File besar (>50 MB)",
+            items = items.sortedByDescending { it.sizeBytes }.take(20)
+        )
+    }
+
+    /** File .apk di penyimpanan (maks. 3 level, di luar folder Android). */
+    private suspend fun scanApks(): JunkCategory? {
+        val out = adb.runShell(
+            "find /sdcard -maxdepth 3 -name '*.apk' -type f " +
+                "-not -path '*/Android/*' 2>/dev/null"
+        )
+        if (!out.success) return null
+        val paths = parseFindOutput(out.output).take(50)
+        if (paths.isEmpty()) return null
+        val items = mutableListOf<JunkItem>()
+        for (chunk in paths.chunked(25)) {
+            val duOut = adb.runShell("du -sk ${chunk.joinToString(" ") { "'$it'" }} 2>/dev/null")
+            if (!duOut.success) continue
+            for ((path, size) in parseDuOutput(duOut.output)) {
+                items.add(
+                    JunkItem(
+                        path = path,
+                        label = path.substringAfterLast("/"),
+                        detail = path,
+                        sizeBytes = size,
+                        kind = JunkKind.APK,
+                        safeToDelete = true,
+                        selectedByDefault = false
+                    )
+                )
+            }
+        }
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.APK,
+            title = "File APK",
+            items = items.sortedByDescending { it.sizeBytes }
+        )
+    }
+
+    /** Thumbnail DCIM/Pictures — dibuat ulang otomatis oleh sistem. */
+    private suspend fun scanThumbnails(): JunkCategory? {
+        val out = adb.runShell(
+            "du -sk /sdcard/DCIM/.thumbnails /sdcard/Pictures/.thumbnails 2>/dev/null"
+        )
+        if (!out.success) return null
+        val items = parseDuOutput(out.output)
+            .filter { it.second > 0 }
+            .map { (path, size) ->
+                JunkItem(
+                    path = path,
+                    label = "Thumbnail ${path.substringAfter("/sdcard/").substringBefore("/")}",
+                    detail = path,
+                    sizeBytes = size,
+                    kind = JunkKind.THUMBNAIL,
+                    safeToDelete = true,
+                    selectedByDefault = true
+                )
+            }
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.THUMBNAIL,
+            title = "Thumbnail",
+            items = items.sortedByDescending { it.sizeBytes }
+        )
+    }
+
+    /** Folder kosong (maks. 3 level di bawah /sdcard). */
+    private suspend fun scanEmptyFolders(): JunkCategory? {
+        val out = adb.runShell("find /sdcard -maxdepth 3 -type d -empty 2>/dev/null")
+        if (!out.success) return null
+        val paths = parseFindOutput(out.output)
+            .filter { it != "/sdcard" }
+            .take(50)
+        if (paths.isEmpty()) return null
+        val items = paths.map { path ->
+            JunkItem(
+                path = path,
+                label = path.substringAfterLast("/"),
+                detail = path,
+                sizeBytes = 0L,
+                kind = JunkKind.EMPTY_FOLDER,
+                safeToDelete = true,
+                selectedByDefault = true
+            )
+        }
+        return JunkCategory(
+            kind = JunkKind.EMPTY_FOLDER,
+            title = "Folder kosong",
+            items = items
+        )
+    }
+
+    /** Hapus path yang dipilih dengan `rm -rf`. Hanya path yang lolos
+     *  [isSafeToDelete] yang dieksekusi; sisanya dilaporkan gagal tanpa
+     *  disentuh. Setelah hapus, dicek dengan `ls -d` mana yang masih ada. */
+    suspend fun clean(paths: List<String>): CleanResult {
+        val safe = paths.distinct().filter { isSafeToDelete(it) }
+        val unsafe = paths.distinct() - safe.toSet()
+        if (safe.isEmpty()) {
+            return CleanResult(deletedPaths = emptyList(), failedPaths = unsafe)
+        }
+        for (chunk in safe.chunked(20)) {
+            val quoted = chunk.joinToString(" ") { "'$it'" }
+            adb.runShell("rm -rf -- $quoted")
+        }
+        val checkOut = adb.runShell(
+            "ls -d ${safe.joinToString(" ") { "'$it'" }} 2>/dev/null"
+        )
+        val stillThere = if (checkOut.success) {
+            parseFindOutput(checkOut.output).toSet()
+        } else {
+            emptySet()
+        }
+        val deleted = safe.filter { it !in stillThere }
+        val failed = (safe - deleted.toSet()) + unsafe
+        return CleanResult(deletedPaths = deleted, failedPaths = failed)
+    }
+}
+
+/** Parse output `df -k`: cari baris yang mount point-nya
+ *  /storage/emulated/0, ambil total/used/available (kolom 2-4, KB). */
+internal fun parseDfOutput(output: String): StorageInfo? {
+    for (line in output.lines()) {
+        val parts = line.trim().split(Regex("\\s+"))
+        if (parts.size < 6) continue
+        val mount = parts.last()
+        if (mount != "/storage/emulated/0" && mount != "/sdcard") continue
+        val totalKb = parts[1].toLongOrNull() ?: continue
+        val usedKb = parts[2].toLongOrNull() ?: continue
+        val availKb = parts[3].toLongOrNull() ?: continue
+        return StorageInfo(
+            totalBytes = totalKb * 1024,
+            usedBytes = usedKb * 1024,
+            freeBytes = availKb * 1024
+        )
+    }
+    return null
+}
+
+/** Parse output `du -sk`: baris "ukuranKB<TAB>path". Ukuran dikali
+ *  1024 jadi byte. Baris yang tidak cocok dilewati. */
+internal fun parseDuOutput(output: String): List<Pair<String, Long>> {
+    val result = mutableListOf<Pair<String, Long>>()
+    for (line in output.lines()) {
+        val trimmed = line.trim()
+        if (trimmed.isEmpty()) continue
+        val parts = trimmed.split(Regex("\\s+"), limit = 2)
+        if (parts.size < 2) continue
+        val sizeKb = parts[0].toLongOrNull() ?: continue
+        val path = parts[1].trim()
+        if (path.isEmpty()) continue
+        result.add(path to sizeKb * 1024)
+    }
+    return result
+}
+
+/** Parse output perintah yang menghasilkan daftar path per baris
+ *  (`ls -1`, `find`): buang baris kosong. */
+internal fun parseFindOutput(output: String): List<String> =
+    output.lines().map { it.trim() }.filter { it.isNotEmpty() }
+
+/** Folder yang nama paketnya sudah tidak terpasang lagi. */
+internal fun leftoverDirs(dirNames: List<String>, installed: Set<String>): List<String> =
+    dirNames.filter { it !in installed }
+
+/** Folder dasar WhatsApp yang dipakai: baris pertama hasil `ls -d`
+ *  (kandidat Android/media didahulukan karena itu lokasi aktif di
+ *  Android 11+; /sdcard/WhatsApp adalah lokasi lama). */
+internal fun whatsappBaseDir(lsOutput: String): String? =
+    parseFindOutput(lsOutput).firstOrNull()
+
+/** Pengaman hapus: hanya path di bawah /sdcard dengan kedalaman minimal
+ *  2 segmen, bukan folder tingkat atas yang dilindungi, dan tanpa "..".
+ *  Ini lapisan kedua — pemindai hanya pernah menghasilkan path yang
+ *  lolos aturan ini, tapi clean() tidak pernah percaya begitu saja. */
+internal fun isSafeToDelete(rawPath: String): Boolean {
+    val path = rawPath.trim()
+    if (path.isEmpty()) return false
+    if (".." in path) return false
+    val normalized = if (path.startsWith("/storage/emulated/0/")) {
+        "/sdcard" + path.removePrefix("/storage/emulated/0")
+    } else {
+        path
+    }
+    if (!normalized.startsWith("/sdcard/")) return false
+    val rest = normalized.removePrefix("/sdcard/").trim('/')
+    val segments = rest.split('/')
+    if (segments.size < 2) return false
+    val protected = setOf(
+        "Android", "Android/data", "Android/obb", "Android/media",
+        "DCIM", "Pictures", "WhatsApp", "WhatsApp Business",
+        "Android/media/com.whatsapp", "Android/media/com.whatsapp.w4b",
+        "Download", "Documents", "Movies", "Music"
+    )
+    if (rest in protected) return false
+    return true
+}
