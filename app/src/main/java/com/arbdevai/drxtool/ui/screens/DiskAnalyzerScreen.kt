@@ -58,6 +58,9 @@ fun DiskAnalyzerScreen(
     val cleaning by viewModel.cleaning.collectAsStateWithLifecycle()
     val message by viewModel.message.collectAsStateWithLifecycle()
     val needsConnection by viewModel.needsConnection.collectAsStateWithLifecycle()
+    val deepScanning by viewModel.deepScanning.collectAsStateWithLifecycle()
+    val deepResult by viewModel.deepResult.collectAsStateWithLifecycle()
+    val trimming by viewModel.trimming.collectAsStateWithLifecycle()
     var showAllKinds by remember { mutableStateOf(setOf<JunkKind>()) }
     var confirmClean by remember { mutableStateOf(false) }
 
@@ -100,7 +103,8 @@ fun DiskAnalyzerScreen(
             return@LazyColumn
         }
 
-        if (scanning) {
+        val scanResult = result
+        if (scanning && scanResult == null) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -124,7 +128,6 @@ fun DiskAnalyzerScreen(
             return@LazyColumn
         }
 
-        val scanResult = result
         if (scanResult != null) {
             val storage = scanResult.storage
             if (storage != null && storage.totalBytes > 0) {
@@ -201,11 +204,176 @@ fun DiskAnalyzerScreen(
             }
 
             item {
-                OutlinedButton(
-                    onClick = { viewModel.scan() },
-                    shape = RoundedCornerShape(20.dp)
-                ) {
-                    Text("Pindai ulang")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { viewModel.scan() },
+                        enabled = !scanning && !deepScanning,
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text("Pindai ulang")
+                    }
+                    OutlinedButton(
+                        onClick = { viewModel.deepScan() },
+                        enabled = !scanning && !deepScanning,
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text("Deep Scan")
+                    }
+                }
+            }
+
+            if (deepScanning) {
+                item {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = Volt,
+                            strokeWidth = 2.dp
+                        )
+                        Text(
+                            if (scanStage.isNotEmpty()) scanStage else "Deep Scan…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            val deep = deepResult
+            if (deep != null) {
+                if (deep.folderBreakdown.isNotEmpty()) {
+                    item {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    "Folder penyimpanan",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    "Peta isi /sdcard, urut terbesar. Ini info saja — " +
+                                        "hapus manual lewat file manager kalau perlu.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                for ((path, size) in deep.folderBreakdown) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            path.substringAfterLast("/"),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            PackageRepository.formatSize(size),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Volt
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                "Sistem (/data)",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (deep.systemDirs.isEmpty()) {
+                                Text(
+                                    "Tidak ada folder /data yang bisa dibaca dari shell.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            for ((path, size) in deep.systemDirs) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        path,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        PackageRepository.formatSize(size),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Volt
+                                    )
+                                }
+                            }
+                            if (deep.unreadableSystemDirs.isNotEmpty()) {
+                                Text(
+                                    "Tidak bisa dibaca tanpa root: " +
+                                        deep.unreadableSystemDirs.joinToString(", "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (deep.otherUsers.isNotEmpty()) {
+                                Text(
+                                    "Profil lain terdeteksi: " +
+                                        deep.otherUsers.joinToString(", ") +
+                                        " — penyimpanannya tidak terlihat dari profil utama " +
+                                        "(Secure Folder / Second Space / profil kerja).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Button(
+                        onClick = { viewModel.trimCaches() },
+                        enabled = !trimming && !scanning && !deepScanning,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Volt,
+                            contentColor = Color(0xFF000000)
+                        )
+                    ) {
+                        Text(
+                            if (trimming) "Membersihkan cache sistem…"
+                            else "Bersihkan cache sistem",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
 

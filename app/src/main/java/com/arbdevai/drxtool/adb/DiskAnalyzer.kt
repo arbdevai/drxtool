@@ -1,6 +1,7 @@
 package com.arbdevai.drxtool.adb
 
 import com.arbdevai.drxtool.data.CleanResult
+import com.arbdevai.drxtool.data.DeepScanResult
 import com.arbdevai.drxtool.data.DiskScanResult
 import com.arbdevai.drxtool.data.JunkCategory
 import com.arbdevai.drxtool.data.JunkItem
@@ -379,6 +380,299 @@ class DiskAnalyzer(private val adb: AdbRepository) {
         val failed = (safe - deleted.toSet()) + unsafe
         return CleanResult(deletedPaths = deleted, failedPaths = failed)
     }
+
+    /**
+     * Deep Scan — replikasi cara kerja agen ADB: peta penuh /sdcard,
+     * sampah tersembunyi yang tidak ketemu scan biasa, dan diagnosis
+     * /data. Semua perintah shell yang sama seperti yang dijalankan
+     * agen lewat `adb shell` — channel-nya sama (UID 2000), jadi apa
+     * yang bisa dibaca agen bisa dibaca dari sini juga. Yang tidak
+     * bisa dibaca dilaporkan sebagai tidak bisa dibaca, bukan disembunyikan.
+     */
+    suspend fun deepScan(onStage: (String) -> Unit = {}): DeepScanResult {
+        onStage("Memetakan folder penyimpanan…")
+        val breakdown = scanFolderBreakdown()
+
+        onStage("Mencari tong sampah tersembunyi…")
+        val trash = scanTrashBins()
+
+        onStage("Mencari folder log…")
+        val logs = scanLogFolders()
+
+        onStage("Memindai cache Telegram…")
+        val telegram = scanTelegramCache()
+
+        onStage("Mencari file thumbnail…")
+        val thumbdata = scanThumbdata()
+
+        onStage("Mencari paket update…")
+        val ota = scanOtaZips()
+
+        onStage("Memeriksa folder sistem…")
+        val (systemDirs, unreadable) = probeSystemDirs()
+
+        onStage("Memeriksa profil lain…")
+        val otherUsers = scanOtherUsers()
+
+        val hidden = listOfNotNull(trash, logs, telegram, thumbdata, ota)
+        return DeepScanResult(
+            folderBreakdown = breakdown,
+            hiddenJunk = hidden,
+            systemDirs = systemDirs,
+            unreadableSystemDirs = unreadable,
+            otherUsers = otherUsers
+        )
+    }
+
+    /** Peta /sdcard: ukuran tiap entri tingkat atas (folder + file),
+     *  urut terbesar. Hanya info — bukan untuk dihapus sekali ketuk. */
+    private suspend fun scanFolderBreakdown(): List<Pair<String, Long>> {
+        val lsOut = adb.runShell("ls -A /sdcard 2>/dev/null")
+        if (!lsOut.success) return emptyList()
+        val names = parseFindOutput(lsOut.output)
+        if (names.isEmpty()) return emptyList()
+        val sizes = mutableListOf<Pair<String, Long>>()
+        for (chunk in names.chunked(20)) {
+            val paths = chunk.map { "/sdcard/$it" }
+            val duOut = adb.runShell(
+                "du -sk ${paths.joinToString(" ") { "'$it'" }} 2>/dev/null"
+            )
+            if (!duOut.success) continue
+            sizes.addAll(parseDuOutput(duOut.output))
+        }
+        return sizes.sortedByDescending { it.second }.take(15)
+    }
+
+    /** Ukur daftar path dan jadikan JunkItem. Dipakai semua tahap Deep
+     *  Scan yang menghasilkan path untuk dihapus. */
+    private suspend fun sizeItems(
+        paths: List<String>,
+        kind: JunkKind,
+        labelFor: (String) -> String,
+        safe: Boolean = true,
+        defaultSelected: Boolean = false,
+        note: String = ""
+    ): List<JunkItem> {
+        val items = mutableListOf<JunkItem>()
+        for (chunk in paths.chunked(25)) {
+            val duOut = adb.runShell(
+                "du -sk ${chunk.joinToString(" ") { "'$it'" }} 2>/dev/null"
+            )
+            if (!duOut.success) continue
+            for ((path, size) in parseDuOutput(duOut.output)) {
+                if (size <= 0) continue
+                items.add(
+                    JunkItem(
+                        path = path,
+                        label = labelFor(path),
+                        detail = path,
+                        sizeBytes = size,
+                        kind = kind,
+                        safeToDelete = safe,
+                        note = note,
+                        selectedByDefault = defaultSelected
+                    )
+                )
+            }
+        }
+        return items.sortedByDescending { it.sizeBytes }
+    }
+
+    /** Tong sampah tersembunyi: folder bernama trash atau recycle dan
+     *  .Trash — tempat file yang sudah "dihapus" tapi masih makan
+     *  tempat (galeri Samsung/Xiaomi menyimpan 30 hari). */
+    private suspend fun scanTrashBins(): JunkCategory? {
+        val found = mutableSetOf<String>()
+        val commands = listOf(
+            "find /sdcard -maxdepth 4 -type d \\( -iname '*trash*' -o -iname '*recycle*' \\) 2>/dev/null",
+            "find /sdcard -maxdepth 3 -type d -name '.Trash*' 2>/dev/null"
+        )
+        for (cmd in commands) {
+            val out = adb.runShell(cmd)
+            if (!out.success) continue
+            found.addAll(
+                parseFindOutput(out.output)
+                    .filter { isTrashDirName(it.substringAfterLast("/")) }
+            )
+        }
+        val items = sizeItems(
+            paths = found.toList(),
+            kind = JunkKind.TRASH,
+            labelFor = { "Tong sampah • ${it.substringAfterLast("/")}" },
+            defaultSelected = true
+        )
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.TRASH,
+            title = "Tong sampah",
+            items = items
+        )
+    }
+
+    /** Folder log di /sdcard (mis. MIUI/debug_log yang ditulis terus
+     *  oleh Xiaomi). Filter nama diketatkan di Kotlin supaya "catalog"
+     *  tidak ikut kehapus. */
+    private suspend fun scanLogFolders(): JunkCategory? {
+        val out = adb.runShell(
+            "find /sdcard -maxdepth 3 -type d -iname '*log*' 2>/dev/null"
+        )
+        if (!out.success) return null
+        val paths = parseFindOutput(out.output)
+            .filter { isLogDirName(it.substringAfterLast("/")) }
+        val items = sizeItems(
+            paths = paths,
+            kind = JunkKind.LOG_FOLDER,
+            labelFor = { "Log • ${it.substringAfterLast("/")}" },
+            defaultSelected = true
+        )
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.LOG_FOLDER,
+            title = "Folder log",
+            items = items
+        )
+    }
+
+    /** Cache Telegram (video/dokumen/audio/gambar yang sudah diunduh —
+     *  bisa diunduh ulang dari chat). Lokasi lama dan baru dicek. */
+    private suspend fun scanTelegramCache(): JunkCategory? {
+        val candidates = listOf(
+            "/sdcard/Telegram/Telegram Video",
+            "/sdcard/Telegram/Telegram Documents",
+            "/sdcard/Telegram/Telegram Audio",
+            "/sdcard/Telegram/Telegram Images",
+            "/sdcard/Android/media/org.telegram.messenger/Telegram/Telegram Video",
+            "/sdcard/Android/media/org.telegram.messenger/Telegram/Telegram Documents",
+            "/sdcard/Android/media/org.telegram.messenger/Telegram/Telegram Audio",
+            "/sdcard/Android/media/org.telegram.messenger/Telegram/Telegram Images"
+        )
+        val items = sizeItems(
+            paths = candidates,
+            kind = JunkKind.TELEGRAM_CACHE,
+            labelFor = { "Telegram • ${it.substringAfterLast("/")}" },
+            defaultSelected = false,
+            note = "File bisa diunduh ulang dari chat."
+        )
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.TELEGRAM_CACHE,
+            title = "Cache Telegram",
+            items = items
+        )
+    }
+
+    /** File .thumbdata* — indeks thumbnail yang bisa membengkak sampai
+     *  GB-an. Dibuat ulang otomatis oleh sistem. */
+    private suspend fun scanThumbdata(): JunkCategory? {
+        val out = adb.runShell(
+            "find /sdcard -maxdepth 4 -name '.thumbdata*' -type f 2>/dev/null"
+        )
+        if (!out.success) return null
+        val items = sizeItems(
+            paths = parseFindOutput(out.output),
+            kind = JunkKind.THUMBDATA,
+            labelFor = { it.substringAfterLast("/") },
+            defaultSelected = true
+        )
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.THUMBDATA,
+            title = "File thumbnail (.thumbdata)",
+            items = items
+        )
+    }
+
+    /** File .zip >200 MB di penyimpanan — biasanya paket update/OTA
+     *  yang ketinggalan di Download. */
+    private suspend fun scanOtaZips(): JunkCategory? {
+        val out = adb.runShell(
+            "find /sdcard -maxdepth 3 -name '*.zip' -type f -size +200M 2>/dev/null"
+        )
+        if (!out.success) return null
+        val items = sizeItems(
+            paths = parseFindOutput(out.output),
+            kind = JunkKind.OTA_ZIP,
+            labelFor = { it.substringAfterLast("/") },
+            defaultSelected = false
+        )
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.OTA_ZIP,
+            title = "Paket update (ZIP >200 MB)",
+            items = items
+        )
+    }
+
+    /** Coba ukur subfolder /data yang sering jadi biang "penyimpanan
+     *  penuh tapi aplikasi sudah kosong": log, tombstone, dalvik-cache,
+     *  file OTA. Yang bisa dibaca shell dilaporkan ukurannya; yang
+     *  tidak bisa dibaca dilaporkan sebagai tidak bisa dibaca. */
+    private suspend fun probeSystemDirs(): Pair<List<Pair<String, Long>>, List<String>> {
+        val dirs = listOf(
+            "/data/log", "/data/tombstones", "/data/anr", "/data/system/dropbox",
+            "/data/ota_package", "/data/fota", "/data/dalvik-cache",
+            "/data/misc", "/data/cache", "/data/app"
+        )
+        val out = adb.runShell(
+            "du -sk ${dirs.joinToString(" ") { "'$it'" }} 2>/dev/null"
+        )
+        val readable = if (out.success) parseDuOutput(out.output) else emptyList()
+        val readablePaths = readable.map { it.first }.toSet()
+        return readable to dirs.filter { it !in readablePaths }
+    }
+
+    /** Profil Android lain (Secure Folder / Second Space / profil
+     *  kerja) — penyimpanannya tidak terlihat dari profil utama. */
+    private suspend fun scanOtherUsers(): List<String> {
+        val out = adb.runShell("pm list users")
+        if (!out.success) return emptyList()
+        return parseUsersOutput(out.output)
+    }
+
+    /** Bersihkan cache internal semua aplikasi lewat `pm trim-caches`:
+     *  sistem membebaskan cache sampai ruang kosong mencapai target
+     *  (ruang kosong sekarang + 1 GB). Mengembalikan byte yang
+     *  berhasil dibebaskan, atau null kalau gagal. Tanpa root. */
+    suspend fun trimCaches(): Long? {
+        val before = getStorageInfo() ?: return null
+        val target = before.freeBytes + 1024L * 1024 * 1024
+        val out = adb.runShell("pm trim-caches $target", timeoutMillis = 120_000)
+        if (!out.success) return null
+        val after = getStorageInfo() ?: return null
+        return (after.freeBytes - before.freeBytes).coerceAtLeast(0)
+    }
+}
+
+/** Parse output `pm list users`: ambil profil selain Owner (id 0).
+ *  Format baris: `UserInfo{10:Secure Folder:30} running`. */
+internal fun parseUsersOutput(output: String): List<String> {
+    val result = mutableListOf<String>()
+    val regex = Regex("""UserInfo\{(\d+):([^:}]+)""")
+    for (line in output.lines()) {
+        val match = regex.find(line) ?: continue
+        val id = match.groupValues[1].toIntOrNull() ?: continue
+        if (id == 0) continue
+        result.add("$id: ${match.groupValues[2].trim()}")
+    }
+    return result
+}
+
+/** Nama folder tong sampah yang kuat (bukan sekadar mengandung kata
+ *  "trash" — supaya folder aplikasi yang kebetulan bernama mirip tidak
+ *  ikut terhapus). */
+internal fun isTrashDirName(name: String): Boolean {
+    val lower = name.lowercase()
+    return lower == "trash" || lower == ".trash" || lower == "trashbin" ||
+        lower == ".trashbin" || lower.startsWith(".trash") ||
+        lower == "recycle" || lower == ".recycle" || lower == "recycle bin"
+}
+
+/** Nama folder log yang kuat. Sengaja ketat: "catalog" berakhiran
+ *  "log" tapi bukan folder log, jadi tidak boleh lolos. */
+internal fun isLogDirName(name: String): Boolean {
+    val lower = name.lowercase()
+    return lower == "log" || lower == "logs" || lower == "debug_log" ||
+        lower.endsWith("_log") || lower.endsWith("_logs")
 }
 
 /** Parse output `df -k`: cari baris yang mount point-nya
