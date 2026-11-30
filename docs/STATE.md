@@ -542,6 +542,12 @@
   root — Deep Scan melaporkan apa yang bisa dan tidak bisa dibaca,
   bukan pura-pura bisa.
 - Unit test baru: parseUsersOutput, isTrashDirName, isLogDirName.
+- Pola gagal CI v1.4.5 (run 46357083535): "Expecting member declaration"
+  di DiskAnalyzer.kt — KDoc berisi `*trash*/*recycle*`: urutan `*/` di
+  tengah menutup komentar lebih awal. Aturan yang sama seperti v1.4.4:
+  jangan pernah menulis `/*` ATAU `*/` di dalam komentar blok
+  (tulis kata-katanya, bukan pola glob). Verifier lokal tidak menangkap
+  ini — hanya compiler yang menangkap.
 - Versi: 1.4.5 / versionCode 18.
 - SMOKE TEST WAJIB di HP: buka Disk Analyzer > Deep Scan — peta folder
   muncul (WhatsApp/Telegram/DCIM harus kelihatan ukurannya); tombol

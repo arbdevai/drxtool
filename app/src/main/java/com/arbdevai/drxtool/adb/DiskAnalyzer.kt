@@ -478,7 +478,7 @@ class DiskAnalyzer(private val adb: AdbRepository) {
         return items.sortedByDescending { it.sizeBytes }
     }
 
-    /** Tong sampah tersembunyi: folder bernama *trash*/*recycle* dan
+    /** Tong sampah tersembunyi: folder bernama trash atau recycle dan
      *  .Trash — tempat file yang sudah "dihapus" tapi masih makan
      *  tempat (galeri Samsung/Xiaomi menyimpan 30 hari). */
     private suspend fun scanTrashBins(): JunkCategory? {
