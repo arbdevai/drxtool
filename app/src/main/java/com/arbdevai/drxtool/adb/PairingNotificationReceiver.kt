@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
 import com.arbdevai.drxtool.DrxContainer
+import com.arbdevai.drxtool.data.ConnectPrefs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class PairingNotificationReceiver : BroadcastReceiver() {
@@ -44,9 +46,12 @@ class PairingNotificationReceiver : BroadcastReceiver() {
 
                         if (result.success) {
                             // Langkah setelah pairing ditentukan dari host
-                            // (v1.4.7): perangkat lain tidak auto-connect
-                            // ke loopback — user memasukkan port connect
-                            // manual dari aplikasi.
+                            // (v1.4.7): perangkat ini langsung auto-connect.
+                            // Perangkat lain dirantai ke connect otomatis
+                            // (v1.4.8): port connect dicari dari discovery
+                            // layanan connect, lalu yang tersimpan — hanya
+                            // kalau tidak ketemu, user buka aplikasi dan
+                            // isi port connect manual.
                             when (val followUp = pairFollowUp(pairedHost)) {
                                 is PairFollowUp.AutoConnect -> {
                                     DrxLogger.i("PairingNotif", "Pairing berhasil, mencoba auto-connect...")
@@ -58,11 +63,29 @@ class PairingNotificationReceiver : BroadcastReceiver() {
                                     )
                                 }
                                 is PairFollowUp.ManualConnect -> {
-                                    PairingNotificationManager.showPairingSuccess(
-                                        appContext,
-                                        "Pairing ke ${followUp.host} sukses! Buka aplikasi, " +
-                                            "masukkan port connect HP target, lalu ketuk Sambung."
-                                    )
+                                    val connectPort = resolveRemoteConnectPort(appContext, followUp.host)
+                                    if (connectPort != null) {
+                                        DrxLogger.i("PairingNotif", "Pairing berhasil, mencoba connect ke ${followUp.host}:$connectPort...")
+                                        val connResult = adb.connectManual(followUp.host, connectPort)
+                                        if (connResult.success) {
+                                            ConnectPrefs(appContext).saveConnect(followUp.host, connectPort)
+                                            PairingNotificationManager.showPairingSuccess(
+                                                appContext,
+                                                "Terhubung ke ADB (Shell UID 2000)"
+                                            )
+                                        } else {
+                                            PairingNotificationManager.showPairingSuccess(
+                                                appContext,
+                                                "Pairing sukses, connect gagal. Buka aplikasi, perbaiki port connect — tidak perlu pairing ulang."
+                                            )
+                                        }
+                                    } else {
+                                        PairingNotificationManager.showPairingSuccess(
+                                            appContext,
+                                            "Pairing ke ${followUp.host} sukses! Buka aplikasi, " +
+                                                "masukkan port connect HP target, lalu ketuk Sambung."
+                                        )
+                                    }
                                 }
                             }
                             delay(4000)
@@ -83,5 +106,24 @@ class PairingNotificationReceiver : BroadcastReceiver() {
                 }
             }
         }
+    }
+}
+
+/** Port connect untuk host remote yang baru di-pair dari notifikasi:
+ *  (1) tunggu layanan connect untuk host itu sampai 5 detik,
+ *  (2) port connect yang tersimpan untuk host itu,
+ *  (3) null — user buka aplikasi dan isi manual. */
+private suspend fun resolveRemoteConnectPort(context: Context, host: String): Int? {
+    val discovery = ConnectDiscovery(context)
+    return try {
+        discovery.start()
+        val found = discovery.awaitFor(host, 5000)
+        if (found != null) return found.port
+        val saved = ConnectPrefs(context).saved.first()
+        resolveConnectPort(host, null, saved)
+    } catch (_: Exception) {
+        null
+    } finally {
+        discovery.stop()
     }
 }

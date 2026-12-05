@@ -1,8 +1,15 @@
 package com.arbdevai.drxtool.ui.screens
 
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -52,10 +59,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbdevai.drxtool.adb.AdbStatus
 import com.arbdevai.drxtool.adb.FailureAction
+import com.arbdevai.drxtool.adb.HotspotState
 import com.arbdevai.drxtool.adb.connectFailureGuidance
+import com.arbdevai.drxtool.adb.formatHotspotCredentials
+import com.arbdevai.drxtool.adb.hotspotRuntimePermission
 import com.arbdevai.drxtool.adb.isLoopbackHost
 import com.arbdevai.drxtool.adb.isValidTargetHost
 import com.arbdevai.drxtool.data.SavedConnect
@@ -152,11 +163,39 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     val busy by viewModel.busy.collectAsStateWithLifecycle()
     val lastResult by viewModel.lastResult.collectAsStateWithLifecycle()
     val discovered by viewModel.discoveredPairing.collectAsStateWithLifecycle()
+    val discoveredConnect by viewModel.discoveredConnect.collectAsStateWithLifecycle()
+    val hotspotState by viewModel.hotspotState.collectAsStateWithLifecycle()
     val savedConnect by viewModel.savedConnect.collectAsStateWithLifecycle(initialValue = SavedConnect())
     val pairedRemoteHost by viewModel.pairedRemoteHost.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val scrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+
+    // Izin hotspot lokal (v1.4.8): API 33+ NEARBY_WIFI_DEVICES, di
+    // bawahnya ACCESS_FINE_LOCATION. Diminta saat tombol ditekan —
+    // bukan saat layar dibuka, supaya user tidak ditanya tanpa konteks.
+    val hotspotPermission = hotspotRuntimePermission(Build.VERSION.SDK_INT)
+    val hotspotPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) viewModel.startHotspot()
+        else showMessage("Izin perangkat sekitar/lokasi dibutuhkan untuk menyalakan hotspot.")
+    }
+    fun requestHotspot() {
+        if (ContextCompat.checkSelfPermission(context, hotspotPermission) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.startHotspot()
+        } else {
+            hotspotPermissionLauncher.launch(hotspotPermission)
+        }
+    }
+
+    /** Salin teks ke clipboard + beri tahu user (pola yang sama
+     *  dengan layar Log dan Terminal). */
+    fun copyText(label: String, text: String) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
+        showMessage("$label disalin.")
+    }
 
     var host by rememberSaveable { mutableStateOf("127.0.0.1") }
     var pairPort by rememberSaveable { mutableStateOf("") }
@@ -171,7 +210,15 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     LaunchedEffect(Unit) {
         viewModel.startDiscovery()
     }
-    DisposableEffect(Unit) { onDispose { viewModel.stopDiscovery() } }
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.stopDiscovery()
+            // Hotspot dimatikan saat layar ditinggalkan — kecuali ADB
+            // sedang terhubung lewat hotspot itu (lihat
+            // AdbViewModel.stopHotspotOnLeave).
+            viewModel.stopHotspotOnLeave()
+        }
+    }
 
     // Isi form dari host & port terakhir yang dipakai (hanya kalau field
     // masih di nilai awal — jangan menimpa yang sedang diketik user).
@@ -189,6 +236,18 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             if (pairPort.isEmpty()) pairPort = found.port.toString()
             if (host == "127.0.0.1") host = found.host
             if (connectHost.isEmpty()) connectHost = found.host
+        }
+    }
+
+    // Port connect terisi otomatis dari layanan connect yang ditemukan
+    // (v1.4.8) — hanya kalau host-nya cocok dengan host connect yang
+    // sedang diisi, supaya tidak tertukar dengan HP lain yang juga
+    // mengiklankan layanan connect.
+    LaunchedEffect(discoveredConnect) {
+        val found = discoveredConnect
+        if (found != null && connectPort.isEmpty()) {
+            if (connectHost.isEmpty()) connectHost = found.host
+            if (connectHost == found.host) connectPort = found.port.toString()
         }
     }
 
@@ -220,8 +279,6 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     }
 
     val pairDone = status is AdbStatus.Paired || status is AdbStatus.Connected
-    val pairHost = if (pairManual) host.trim() else discovered?.host ?: host
-    val pairIsRemote = pairHost.isNotEmpty() && !isLoopbackHost(pairHost)
     val pairHostValid = !pairManual || host.isBlank() || isValidTargetHost(host)
     val manualHostValid = connectHost.isBlank() || isValidTargetHost(connectHost)
 
@@ -438,6 +495,122 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             }
         }
 
+        // Hotspot lokal dari HP ini (v1.4.8): pengganti router WiFi.
+        // HP lain gabung ke hotspot ini, lalu pairing seperti biasa —
+        // discovery dan pairing jalan sama di jaringan hotspot.
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    "Tidak ada WiFi? Buat hotspot dari HP ini",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                when (val hs = hotspotState) {
+                    is HotspotState.Idle -> {
+                        Text(
+                            "HP lain gabung ke hotspot ini, lalu pairing seperti biasa. Hotspot ini lokal saja, tanpa internet — cukup buat ADB. WiFi HP ini akan terputus sementara selama hotspot nyala.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = { requestHotspot() },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            shape = RoundedCornerShape(20.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Volt,
+                                contentColor = Color(0xFF000000)
+                            )
+                        ) {
+                            Text("Buat hotspot", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    is HotspotState.Starting -> {
+                        Text(
+                            "Menyalakan hotspot...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    is HotspotState.Active -> {
+                        Text(
+                            "Hotspot nyala — HP lain gabung ke jaringan ini, lalu buka dialog pairing di HP itu.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "SSID: ${hs.ssid}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { copyText("SSID", hs.ssid) }) {
+                                Text("Salin")
+                            }
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Password: ${hs.password}",
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { copyText("Password", hs.password) }) {
+                                Text("Salin")
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                copyText("Kredensial hotspot", formatHotspotCredentials(hs.ssid, hs.password))
+                            }
+                        ) {
+                            Text("Salin SSID + password")
+                        }
+                        Text(
+                            "Hotspot mati sendiri kalau aplikasi ditutup. WiFi HP ini terputus sementara selama hotspot nyala.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        OutlinedButton(
+                            onClick = { viewModel.stopHotspot() },
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text("Matikan hotspot")
+                        }
+                    }
+                    is HotspotState.Failed -> {
+                        Text(
+                            hs.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                        OutlinedButton(
+                            onClick = { requestHotspot() },
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text("Coba lagi")
+                        }
+                    }
+                }
+            }
+        }
+
         // Bagian 1: Pairing — HP ini atau HP lain, formulirnya sama.
         ConnectSection(
             number = 1,
@@ -497,7 +670,7 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             if (pairDone) {
                 Text(
                     "Pairing berhasil." +
-                        if (pairedRemoteHost != null) " Lanjut ke bagian Sambung manual di bawah."
+                        if (pairedRemoteHost != null) " Belum terhubung — lanjut ke bagian Sambung manual di bawah (tidak perlu pairing ulang)."
                         else "",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold,
@@ -540,6 +713,33 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     )
                 }
 
+                // Kode adalah input utama (v1.4.8): host:port sudah
+                // ditemukan otomatis dan ditampilkan di kartu di atas —
+                // user tinggal mengetik kode 6 digit lalu satu ketuk
+                // "Pair & Sambung". Isi manual (IP & port) hanya cadangan
+                // kalau discovery tidak menemukan layanan pairing.
+                Text(
+                    "Kode pairing",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedTextField(
+                    value = pairCode,
+                    onValueChange = { pairCode = it.filter { c -> c.isDigit() }.take(6) },
+                    label = { Text("Kode 6 digit dari dialog pairing HP target") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = RoundedCornerShape(16.dp)
+                )
+
+                TextButton(
+                    onClick = { pairManual = !pairManual },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (pairManual) "Pakai deteksi otomatis" else "Isi manual (IP & port)")
+                }
+
                 if (pairManual) {
                     OutlinedTextField(
                         value = host,
@@ -568,23 +768,6 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     )
                 }
 
-                TextButton(
-                    onClick = { pairManual = !pairManual },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(if (pairManual) "Pakai deteksi otomatis" else "Isi manual (IP & port)")
-                }
-
-                OutlinedTextField(
-                    value = pairCode,
-                    onValueChange = { pairCode = it.filter { c -> c.isDigit() }.take(6) },
-                    label = { Text("Kode pairing 6 digit") },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    shape = RoundedCornerShape(16.dp)
-                )
-
                 Button(
                     onClick = {
                         val port = pairPort.toIntOrNull()
@@ -610,11 +793,14 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                             strokeWidth = 2.dp
                         )
                     } else {
-                        // Label jujur soal apa yang terjadi setelah pairing:
-                        // HP ini langsung tersambung, HP lain butuh port
-                        // connect manual (lihat kartu panduan di atas).
+                        // Satu tombol untuk loopback MAUPUN HP lain
+                        // (v1.4.8): rantai pair lalu connect otomatis
+                        // (port connect dari discovery / tersimpan) —
+                        // user tinggal mengetik kode. Kalau port connect
+                        // tidak ketemu, kartu panduan + Bagian 2 tetap
+                        // jadi fallback (tidak perlu pairing ulang).
                         Text(
-                            if (pairIsRemote) "Pair perangkat" else "Pair & Sambung",
+                            "Pair & Sambung",
                             fontWeight = FontWeight.Bold
                         )
                         Icon(

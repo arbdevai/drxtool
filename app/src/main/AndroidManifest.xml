@@ -7,6 +7,18 @@
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Hotspot lokal v1.4.8 (WifiManager.startLocalOnlyHotspot):
+         CHANGE_WIFI_STATE izin normal (install-time); izin runtime
+         lokasi/perangkat sekitar: API 33+ NEARBY_WIFI_DEVICES
+         (neverForLocation — hotspot tidak dipakai untuk lokasi),
+         di bawahnya ACCESS_FINE_LOCATION (maxSdkVersion 32). -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission
+        android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.NEARBY_WIFI_DEVICES"
+        android:usesPermissionFlags="neverForLocation" />
     <!-- QUERY_ALL_PACKAGES memang disengaja: inti DrxTool adalah membaca
          SEMUA paket terpasang untuk didebloat (lihat PRD). Lint
          QueryAllPackagesPermission di-suppress dengan sadar. -->
