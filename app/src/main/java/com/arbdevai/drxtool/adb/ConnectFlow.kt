@@ -1,5 +1,7 @@
 package com.arbdevai.drxtool.adb
 
+import com.arbdevai.drxtool.data.SavedConnect
+
 /** Logika murni alur "Sambung perangkat" — satu layar, bukan dua menu.
  *  Dipisah dari Compose supaya bisa di-unit-test tanpa Android.
  *
@@ -124,3 +126,45 @@ internal fun connectFailureGuidance(message: String): FailureGuidance {
         )
     }
 }
+
+/** Dua host dianggap sama kalau alamatnya sama setelah dibersihkan
+ *  (spasi + huruf besar/kecil); "localhost" sama dengan 127.0.0.1. */
+internal fun sameHost(a: String, b: String): Boolean {
+    fun norm(h: String): String {
+        val t = h.trim().lowercase()
+        return if (t == "localhost") "127.0.0.1" else t
+    }
+    val na = norm(a)
+    val nb = norm(b)
+    return na.isNotEmpty() && na == nb
+}
+
+/** Port connect untuk host yang sudah di-pair, berlapis (v1.4.8):
+ *  (1) layanan connect yang ditemukan di jaringan untuk host itu,
+ *  (2) port connect yang tersimpan untuk host itu,
+ *  (3) null — user isi manual di Bagian 2 Sambung manual.
+ *  Port dari host LAIN tidak pernah dipakai: kalau ada dua HP yang
+ *  mengiklankan layanan connect, yang salah bisa menyambung ke HP
+ *  yang keliru. */
+internal fun resolveConnectPort(
+    host: String,
+    discovered: DiscoveredConnect?,
+    saved: SavedConnect?
+): Int? {
+    val h = host.trim()
+    if (h.isEmpty()) return null
+    if (discovered != null && sameHost(discovered.host, h) && discovered.port > 0) {
+        return discovered.port
+    }
+    if (saved != null && sameHost(saved.connectHost, h) && saved.connectPort > 0) {
+        return saved.connectPort
+    }
+    return null
+}
+
+/** Pesan saat rantai pair lalu connect gagal di langkah connect padahal
+ *  pairing sudah sukses — pairing TIDAK perlu diulang, hanya connect
+ *  yang perlu dicoba lagi dengan port yang dibetulkan. */
+internal fun chainConnectFailedMessage(host: String, port: Int): String =
+    "Pairing ke $host sukses, tapi connect ke $host:$port gagal. " +
+        "Perbaiki port connect di bawah — tidak perlu pairing ulang."

@@ -710,3 +710,105 @@
   manual dengan host terisi), sambung ulang dari "Perangkat tersimpan"
   satu ketukan, dan pairing gagal menampilkan panduan + tombol aksi
   yang jelas.
+
+## v1.4.8 — Hotspot lokal + pairing tinggal masukin kode (2026-12-05)
+- Dua permintaan user yang satu paket (perbaikan alur sambung):
+  (a) "tambahin tombol buat hotspot" — HP pengganti router WiFi;
+  (b) "biar tinggal masukin code dari notifikasi atau di menu
+  sambung perangkat" — pairing harus berakhir TERHUBUNG, bukan
+  berhenti di kartu panduan.
+- Hotspot lokal (adb/HotspotManager.kt): API publik
+  WifiManager.startLocalOnlyHotspot (API 26+; minSdk 30 jadi selalu
+  tersedia, tetap ada guard SDK). SSID + password acak dari sistem
+  dibaca dari reservasi (WifiConfiguration.SSID/preSharedKey — buang
+  tanda kutip dengan unquoteWifiString); JANGAN mengatur SSID sendiri
+  lewat hidden API. Hotspot ini lokal saja, tanpa internet — cukup
+  buat ADB; WiFi HP ini terputus sementara selama hotspot nyala.
+  Izin: CHANGE_WIFI_STATE (normal) + NEARBY_WIFI_DEVICES (API 33+,
+  neverForLocation) / ACCESS_FINE_LOCATION (API 32 ke bawah, runtime)
+  — diminta saat tombol ditekan, bukan saat layar dibuka. Tanpa izin,
+  startLocalOnlyHotspot melempar SecurityException — ditangkap jadi
+  pesan jelas, bukan crash.
+- Lifecycle hotspot (keputusan yang disengaja — baca ini sebelum
+  mengubah): hotspot dimatikan saat (1) user mengetuk "Matikan
+  hotspot", (2) layar Sambung perangkat ditinggalkan DALAM KEADAAN
+  BELUM terhubung (stopHotspotOnLeave), (3) AdbViewModel dibersihkan
+  (aplikasi keluar). TIDAK dimatikan saat pindah layar dalam keadaan
+  ADB TERHUBUNG — koneksi ADB itu berjalan lewat jaringan hotspot
+  ini, dan mematikannya akan memutuskan koneksi (itu yang membuat
+  "matikan saat tinggalkan layar" tanpa syarat menjadi bug, bukan
+  fitur). AdbViewModel activity-scoped (dibuat via viewModel() di
+  setContent MainActivity), jadi hotspot + discovery hidup selama
+  aplikasi jalan dan selamat dari pindah layar. Balapan start lalu
+  stop cepat dijaga flag stopRequested (onStarted yang telat langsung
+  menutup reservasinya).
+- Error hotspot dipetakan ke pesan jelas (hotspotErrorMessage):
+  ERROR_NO_CHANNEL (tidak bisa alokasi kanal), ERROR_INCOMPATIBLE_MODE
+  (matikan tethering biasa dulu), ERROR_TETHERING_DISALLOWED
+  (perangkat/operator melarang), generic + kode. onStopped (user
+  mematikan dari Pengaturan) mengembalikan UI ke Idle.
+- Hotspot penuh (bagi data seluler) TIDAK bisa dinyalakan aplikasi
+  biasa — tidak ada API publik (setWifiApEnabled @SystemApi,
+  TetheringManager butuh TETHER_PRIVILEGED; Android 16 menutup jalan
+  hidden-nya). Bukan kekurangan implementasi — batasan sistem. Untuk
+  DrxTool, hotspot lokal sudah cukup (ADB tidak butuh internet).
+- Discovery port connect (adb/ConnectDiscovery.kt): NsdManager
+  mendengarkan _adb-tls-connect._tcp (cerminan PairingDiscovery yang
+  hanya mendengarkan _adb-tls-pairing._tcp). Layanan connect
+  diiklankan selama Wireless Debugging nyala (beda dengan layanan
+  pairing yang cuma muncul saat dialog pairing terbuka), jadi
+  biasanya sudah ketemu sebelum pairing dimulai. Satu nilai terakhir
+  disimpan; yang dipakai harus host-nya COCOK (sameHost) — kalau ada
+  dua HP yang mengiklankan layanan connect, port HP lain tidak boleh
+  dipakai. awaitFor(host, timeout) untuk receiver notifikasi.
+- Rantai pair lalu connect (adb/ConnectFlow.kt — resolveConnectPort,
+  sameHost, chainConnectFailedMessage): port connect dicari berlapis
+  — (1) discovery layanan connect untuk host itu, (2) port connect
+  tersimpan di ConnectPrefs untuk host itu, (3) null (fallback
+  manual). Menu (AdbViewModel.pair) dan notifikasi
+  (PairingNotificationReceiver) memakai resolver yang sama.
+  KENAPA bukan connectAuto()/connectTls libadb untuk HP lain:
+  connectTls menemukan layanan connect APA SAJA tanpa filter host
+  (bisa nyambung ke HP yang salah kalau ada dua perangkat), DAN
+  AdbRepository.connectAuto() selalu menulis connectedHost =
+  "127.0.0.1" — untuk HP lain itu salah label (loopback) dan merusak
+  keputusan daftar paket lokal vs remote. Jadi rantai remote memakai
+  connectManual(host, port) yang ditargetkan.
+- Menu (ConnectScreen): Bagian Pairing direstrukturisasi — kode jadi
+  input utama (judul "Kode pairing" tebal + field kode di atas,
+  host:port ditemukan ditampilkan di kartu "Layanan terdeteksi
+  otomatis", field manual IP/port pindah ke bawah toggle cadangan);
+  SATU tombol "Pair & Sambung" untuk loopback MAUPUN remote
+  (dulu "Pair perangkat" untuk remote — berhenti di kartu panduan).
+  Tombol merantai pair lalu connect otomatis; sukses disimpan ke
+  Perangkat tersimpan; gagal connect setelah pairing sukses TIDAK
+  pairing ulang — kartu panduan + Bagian 2 tetap jadi fallback (port
+  bisa dibetulkan manual). Port connect di Bagian 2 terisi otomatis
+  dari discovery connect kalau host-nya cocok. Teks "Pairing
+  berhasil" diperbarui: "Belum terhubung — ... (tidak perlu pairing
+  ulang)". Bagian 2 Sambung manual tetap ada untuk perangkat yang
+  sudah pernah di-pair.
+- Notifikasi (PairingNotificationReceiver): habis RemoteInput kode +
+  pairing sukses untuk host remote, dicoba auto-connect dengan port
+  dari discovery (tunggu sampai 5 detik) lalu tersimpan; sukses
+  tampilkan "Terhubung ke ADB (Shell UID 2000)" (bukan "buka
+  aplikasi"); hanya fallback "buka aplikasi" kalau port tidak
+  diketahui, dan "Pairing sukses, connect gagal..." kalau connect
+  gagal (tidak perlu pairing ulang). connectManual dari receiver
+  menyimpan port ke ConnectPrefs secara eksplisit (AdbRepository
+  sendiri tidak menyimpan — yang menyimpan adalah AdbViewModel).
+- Unit test baru: HotspotTest (pesan error, izin per SDK, unquote,
+  format kredensial), ConnectFlowTest +7 (sameHost,
+  resolveConnectPort berlapis, chainConnectFailedMessage).
+- Versi: 1.4.8 / versionCode 21.
+- SMOKE TEST WAJIB di HP (dua HP, tanpa router WiFi): (1) tombol
+  "Buat hotspot" menyalakan hotspot dan menampilkan SSID + password
+  (salin bekerja); HP satunya gabung ke hotspot itu; (2) pairing
+  discovery menemukan HP target lewat jaringan hotspot; (3) menu:
+  ketik kode doang + satu ketuk "Pair & Sambung" → status Terhubung
+  (tanpa isi port connect manual); (4) notifikasi: ketik kode di shade
+  → notifikasi "Terhubung" tanpa buka aplikasi; (5) gagal connect
+  setelah pairing sukses tidak pairing ulang (perbaiki port di
+  Bagian 2 lalu Sambung — langsung terhubung); (6) tombol "Matikan
+  hotspot" mematikan hotspot; pindah ke layar Debloat saat terhubung
+  TIDAK mematikan hotspot (koneksi tetap jalan).
