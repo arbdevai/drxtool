@@ -14,8 +14,8 @@ android {
         applicationId = "com.arbdevai.drxtool"
         minSdk = 30
         targetSdk = 36
-        versionCode = 19
-        versionName = "1.4.6"
+        versionCode = 20
+        versionName = "1.4.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

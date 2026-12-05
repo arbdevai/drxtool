@@ -1,6 +1,6 @@
 package com.arbdevai.drxtool
 
-import com.arbdevai.drxtool.ui.components.isValidTargetHost
+import com.arbdevai.drxtool.adb.isValidTargetHost
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

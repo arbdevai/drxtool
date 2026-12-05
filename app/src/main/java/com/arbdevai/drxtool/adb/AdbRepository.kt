@@ -3,6 +3,7 @@ package com.arbdevai.drxtool.adb
 import android.content.Context
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -138,15 +139,87 @@ class AdbRepository(private val context: Context) {
         DrxLogger.i("ADB", "Kunci ADB dihapus, pairing ulang diperlukan.")
     }
 
+    /** Hasil satu percobaan runShell (lihat [runShellAttempt]). */
+    private sealed interface ShellAttempt {
+        data class Complete(val output: String) : ShellAttempt
+        data class Incomplete(val partial: String) : ShellAttempt
+        data object TimedOut : ShellAttempt
+        data class Failed(val message: String) : ShellAttempt
+    }
+
     suspend fun runShell(command: String, timeoutMillis: Long = 30_000): AdbOutcome = withContext(Dispatchers.IO) {
         if (!manager.isConnected()) {
             DrxLogger.e("ADB", "runShell ditolak: belum terhubung. cmd=$command")
             return@withContext AdbOutcome(false, "Belum terhubung ke ADB. Pair dan connect dulu.")
         }
-        DrxLogger.d("ADB", "shell: $command")
-        try {
-            val stream = manager.openStream("shell:$command")
-            val output: String? = try {
+        val trimmed = command.trim()
+        DrxLogger.d("ADB", "shell: $trimmed")
+        // Perintah reboot/poweroff: perangkat langsung restart, jadi tidak
+        // ada respons yang bisa ditunggu — kirim lalu anggap berhasil.
+        // Dulu timeout 30 detik dilaporkan gagal padahal HP sudah masuk
+        // download mode (log Samsung 2026-12-05).
+        if (isRebootCommand(trimmed)) {
+            return@withContext runRebootCommand(trimmed)
+        }
+        // Penanda akhir (v1.4.7): libadb 3.1.1 bisa mengembalikan output
+        // yang terpotong di kelipatan 4096 byte sebagai "sukses" —
+        // terbukti 2026-12-05 di Samsung SM-A042F (adb asli stabil 13027
+        // byte, aplikasi dapat 4096/8192/12288/13026). Output tanpa
+        // penanda = tidak lengkap: ulangi di stream baru, maksimal 3x.
+        val marked = withEndMarker(trimmed)
+        var lastPartial = ""
+        repeat(3) { attempt ->
+            when (val result = runShellAttempt(marked, timeoutMillis)) {
+                is ShellAttempt.Complete -> {
+                    val output = result.output
+                    lastOutput = output
+                    if (output.length > 300) {
+                        DrxLogger.d("ADB", "shell ok (${output.length} karakter)")
+                    } else if (output.isNotEmpty()) {
+                        DrxLogger.d("ADB", "shell ok: $output")
+                    } else {
+                        DrxLogger.d("ADB", "shell ok (tanpa output)")
+                    }
+                    return@withContext AdbOutcome(true, output)
+                }
+                is ShellAttempt.Incomplete -> {
+                    lastPartial = result.partial
+                    DrxLogger.w(
+                        "ADB",
+                        "Output tidak lengkap (percobaan ${attempt + 1}/3, " +
+                            "${result.partial.length} karakter), ulangi: $trimmed"
+                    )
+                }
+                is ShellAttempt.TimedOut -> {
+                    val msg = "Eksekusi gagal: timeout ${timeoutMillis / 1000} detik"
+                    DrxLogger.e("ADB", "$msg (cmd=$trimmed)")
+                    return@withContext AdbOutcome(false, msg)
+                }
+                is ShellAttempt.Failed -> {
+                    DrxLogger.e("ADB", "${result.message} (cmd=$trimmed)")
+                    return@withContext AdbOutcome(false, result.message)
+                }
+            }
+        }
+        // Tiga percobaan semuanya tertutup sebelum penanda akhir muncul:
+        // output setengah JANGAN pernah dikembalikan sebagai sukses —
+        // itu yang bikin daftar Debloat tidak lengkap dan Disk Analyzer
+        // salah melabel data aplikasi terpasang sebagai "sisa data"
+        // (Samsung 2026-12-05: sekitar 40 folder terhapus).
+        val preview = lastPartial.take(500)
+        val msg = "Output tidak lengkap setelah 3 percobaan — stream selalu " +
+            "tertutup sebelum perintah selesai. Sebagian output: $preview"
+        DrxLogger.e("ADB", "$msg (cmd=$trimmed)")
+        AdbOutcome(false, msg)
+    }
+
+    /** Satu percobaan eksekusi perintah yang sudah diberi penanda akhir
+     *  ([withEndMarker]). Selesai hanya kalau penanda akhir terbaca;
+     *  stream yang tertutup lebih dulu = Incomplete, bukan sukses. */
+    private suspend fun CoroutineScope.runShellAttempt(markedCommand: String, timeoutMillis: Long): ShellAttempt {
+        return try {
+            val stream = manager.openStream("shell:$markedCommand")
+            try {
                 val input = stream.openInputStream()
                 val buffer = ByteArrayOutputStream()
                 val chunk = ByteArray(4096)
@@ -161,7 +234,7 @@ class AdbRepository(private val context: Context) {
                         }
                     } catch (_: java.io.IOException) {
                     }
-                    buffer.toString(Charsets.UTF_8.name()).trim()
+                    buffer.toString(Charsets.UTF_8.name())
                 }
                 // withTimeout SAJA tidak cukup (bug v1.4.2): input.read()
                 // adalah blocking socket read yang tidak merespons
@@ -171,37 +244,61 @@ class AdbRepository(private val context: Context) {
                 // dengan IOException dan job selesai. Timeout dikembalikan
                 // sebagai AdbOutcome gagal (bukan dilempar), supaya tidak
                 // perlu mengonstruksi TimeoutCancellationException.
-                val result = withTimeoutOrNull(timeoutMillis) { readJob.await() }
-                if (result == null) {
+                val raw = withTimeoutOrNull(timeoutMillis) { readJob.await() }
+                if (raw == null) {
                     try { stream.close() } catch (_: Exception) { }
                     withTimeoutOrNull(5_000) { readJob.join() }
-                    null
+                    ShellAttempt.TimedOut
                 } else {
-                    result
+                    val stripped = stripEndMarker(raw)
+                    if (stripped != null) ShellAttempt.Complete(stripped)
+                    else ShellAttempt.Incomplete(raw.trim())
                 }
             } finally {
                 try { stream.close() } catch (_: Exception) { }
             }
-            if (output == null) {
-                val msg = "Eksekusi gagal: timeout ${timeoutMillis / 1000} detik"
-                DrxLogger.e("ADB", "$msg (cmd=$command)")
-                return@withContext AdbOutcome(false, msg)
-            }
-            lastOutput = output
-            if (output.length > 300) {
-                DrxLogger.d("ADB", "shell ok (${output.length} karakter)")
-            } else if (output.isNotEmpty()) {
-                DrxLogger.d("ADB", "shell ok: $output")
-            } else {
-                DrxLogger.d("ADB", "shell ok (tanpa output)")
-            }
-            AdbOutcome(true, output)
         } catch (t: CancellationException) {
             // Scope dibatalkan (mis. layar ditinggalkan) harus diteruskan,
             // bukan ditelan jadi AdbOutcome gagal.
             throw t
         } catch (t: Throwable) {
-            val msg = "Eksekusi gagal: ${t.message ?: t.javaClass.simpleName}"
+            ShellAttempt.Failed("Eksekusi gagal: ${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    /** Kirim perintah reboot/poweroff lalu anggap berhasil: perangkat
+     *  langsung restart begitu perintah diterima, jadi koneksi putus dan
+     *  tidak pernah ada respons. Menunggu respons (timeout 30 detik)
+     *  selalu salah lapor gagal. */
+    private suspend fun CoroutineScope.runRebootCommand(command: String): AdbOutcome {
+        return try {
+            val stream = manager.openStream("shell:$command")
+            try {
+                val input = stream.openInputStream()
+                val buffer = ByteArray(4096)
+                val readJob = async {
+                    try {
+                        input.read(buffer)
+                    } catch (_: Exception) {
+                        -1
+                    }
+                }
+                // Tunggu sampai koneksi putus (bukti perangkat mulai
+                // restart), maksimal 5 detik. Kalau tidak putus juga,
+                // perintah sudah terkirim — tetap berhasil.
+                withTimeoutOrNull(5_000) { readJob.await() }
+            } finally {
+                try { stream.close() } catch (_: Exception) { }
+            }
+            val msg = "Perintah reboot dikirim, perangkat sedang restart."
+            DrxLogger.i("ADB", "$msg (cmd=$command)")
+            AdbOutcome(true, msg)
+        } catch (t: CancellationException) {
+            throw t
+        } catch (t: Throwable) {
+            // Gagal MEMBUKA stream = perintah tidak terkirim (mis. koneksi
+            // putus sebelum dikirim). Itu kegagalan sungguhan.
+            val msg = "Gagal mengirim perintah reboot: ${t.message ?: t.javaClass.simpleName}"
             DrxLogger.e("ADB", "$msg (cmd=$command)")
             AdbOutcome(false, msg)
         }
@@ -389,6 +486,39 @@ internal fun resolveIsSystem(
 ): Boolean =
     if (systemPackages != null) packageName in systemPackages
     else isSystemApkPath(apkPath)
+
+/** Token penanda akhir output shell. runShell menambahkan
+ *  `; echo TOKEN` ke setiap perintah dan hanya menganggap output
+ *  lengkap kalau token ini ada di baris terakhir. Tanpa ini, libadb
+ *  3.1.1 bisa mengembalikan output yang terpotong di kelipatan 4096
+ *  byte sebagai "sukses" — terbukti 2026-12-05 di Samsung SM-A042F
+ *  (adb asli stabil 13027 byte, aplikasi dapat 4096/8192/12288/13026),
+ *  dan daftar Debloat jadi tidak lengkap. */
+internal const val SHELL_END_MARKER = "__DRXTOOL_END_9f27__"
+
+/** True kalau perintah adalah reboot/poweroff (perangkat langsung
+ *  restart, tidak ada respons yang bisa ditunggu). */
+internal fun isRebootCommand(command: String): Boolean {
+    val first = command.trim().lowercase().substringBefore(' ').substringBefore('\t')
+    return first == "reboot" || first == "poweroff"
+}
+
+/** Tambahkan penanda akhir ke perintah shell. Pakai titik koma (bukan
+ *  dan) supaya penanda tetap tercetak walau perintahnya gagal. */
+internal fun withEndMarker(command: String): String {
+    val trimmed = command.trim().trimEnd(';').trimEnd()
+    return "$trimmed; echo $SHELL_END_MARKER"
+}
+
+/** Buang baris penanda akhir dari output. Null kalau penanda tidak
+ *  ada di baris terakhir — output tidak lengkap (stream tertutup
+ *  sebelum perintah selesai). */
+internal fun stripEndMarker(output: String): String? {
+    val lines = output.trimEnd().lines()
+    if (lines.isEmpty()) return null
+    if (lines.last().trim() != SHELL_END_MARKER) return null
+    return lines.dropLast(1).joinToString("\n").trimEnd()
+}
 
 /** Parse output `pm list packages` menjadi set nama paket. */
 internal fun parsePackageNames(output: String): Set<String> {

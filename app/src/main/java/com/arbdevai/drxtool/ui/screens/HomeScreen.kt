@@ -467,8 +467,8 @@ fun HomeScreen(onNavigate: (DrxScreen) -> Unit) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MenuCard(
-                title = "Koneksi",
-                subtitle = "Pairing & wireless ADB",
+                title = "Sambung perangkat",
+                subtitle = "HP ini atau HP lain di Wi-Fi yang sama",
                 icon = Icons.Filled.Settings,
                 onClick = { onNavigate(DrxScreen.CONNECT) },
                 modifier = Modifier.weight(1f)

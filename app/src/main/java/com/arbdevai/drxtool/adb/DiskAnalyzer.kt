@@ -63,6 +63,16 @@ class DiskAnalyzer(private val adb: AdbRepository) {
 
         val categories = mutableListOf<JunkCategory>()
 
+        // Rincian pemakan tempat terbesar dulu (hanya info, v1.4.7):
+        // jawaban langsung untuk "kenapa penyimpanan penuh" — di HP
+        // Samsung user, MLBB 702 MB + Honor of Kings 313 MB + DCIM
+        // 789 MB, bukan sisa-sisa aplikasi.
+        onStage("Memetakan data aplikasi terbesar…")
+        scanAppDataBreakdown(installed)?.let { categories.add(it) }
+
+        onStage("Memetakan media & unduhan…")
+        scanMediaBreakdown()?.let { categories.add(it) }
+
         onStage("Memindai sisa data aplikasi…")
         scanLeftover(installed)?.let { categories.add(it) }
 
@@ -124,6 +134,38 @@ class DiskAnalyzer(private val adb: AdbRepository) {
             kind = JunkKind.LEFTOVER,
             title = "Sisa data aplikasi",
             items = items.sortedByDescending { it.sizeBytes }
+        )
+    }
+
+    /** Data aplikasi terbesar: ukuran tiap folder di Android data,
+     *  urut terbesar (maks. 15). Hanya info — data aplikasi yang masih
+     *  terpasang bukan sampah dan tidak bisa dihapus dari sini (hapus
+     *  data aplikasi = aplikasi kehilangan simpanan dan file
+     *  offline-nya). Keterangan terpasang/sisa data dari daftar paket
+     *  terpasang yang sama dengan pemindai sisa data. */
+    private suspend fun scanAppDataBreakdown(installed: Set<String>): JunkCategory? {
+        val out = adb.runShell("du -sk /sdcard/Android/data/* 2>/dev/null")
+        if (!out.success) return null
+        val items = buildAppDataItems(out.output, installed)
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.APP_DATA,
+            title = "Data aplikasi terbesar",
+            items = items
+        )
+    }
+
+    /** Subfolder DCIM dan Download, urut terbesar (maks. 10). Hanya
+     *  info — foto/video dan unduhan adalah konten user, bukan sampah. */
+    private suspend fun scanMediaBreakdown(): JunkCategory? {
+        val out = adb.runShell("du -sk /sdcard/DCIM/* /sdcard/Download/* 2>/dev/null")
+        if (!out.success) return null
+        val items = buildMediaItems(out.output)
+        if (items.isEmpty()) return null
+        return JunkCategory(
+            kind = JunkKind.MEDIA_BREAKDOWN,
+            title = "Media & unduhan",
+            items = items
         )
     }
 
@@ -191,8 +233,11 @@ class DiskAnalyzer(private val adb: AdbRepository) {
             )
         )
         for ((appLabel, candidates) in apps) {
+            // -1 wajib: channel shell aplikasi pernah mengembalikan ls
+            // dalam kolom (bukti log Samsung 2026-12-05), jadi nama bisa
+            // tergabung satu baris dan base-nya salah baca.
             val lsOut = adb.runShell(
-                "ls -d ${candidates.joinToString(" ") { "'$it'" }} 2>/dev/null"
+                "ls -1d ${candidates.joinToString(" ") { "'$it'" }} 2>/dev/null"
             )
             // JANGAN tulis `if (sukses) f() else null ?: continue`: cabang
             // else menyerap Elvis-nya, jadi saat ls sukses tapi kosong
@@ -374,7 +419,7 @@ class DiskAnalyzer(private val adb: AdbRepository) {
             adb.runShell("rm -rf -- $quoted")
         }
         val checkOut = adb.runShell(
-            "ls -d ${safe.joinToString(" ") { "'$it'" }} 2>/dev/null"
+            "ls -1d ${safe.joinToString(" ") { "'$it'" }} 2>/dev/null"
         )
         val stillThere = if (checkOut.success) {
             parseFindOutput(checkOut.output).toSet()
@@ -432,7 +477,12 @@ class DiskAnalyzer(private val adb: AdbRepository) {
     /** Peta /sdcard: ukuran tiap entri tingkat atas (folder + file),
      *  urut terbesar. Hanya info — bukan untuk dihapus sekali ketuk. */
     private suspend fun scanFolderBreakdown(): List<Pair<String, Long>> {
-        val lsOut = adb.runShell("ls -A /sdcard 2>/dev/null")
+        // -1 wajib: channel shell aplikasi mengembalikan `ls -A` dalam
+        // bentuk kolom (log Samsung 2026-12-05: 3 baris nama tergabung),
+        // jadi `du -sk` menerima nama gabungan, hasilnya kosong, dan
+        // peta folder Deep Scan kosong. `ls -A1` memaksa satu nama per
+        // baris apa pun channel-nya.
+        val lsOut = adb.runShell("ls -A1 /sdcard 2>/dev/null")
         if (!lsOut.success) return emptyList()
         val names = parseFindOutput(lsOut.output)
         if (names.isEmpty()) return emptyList()
@@ -725,6 +775,52 @@ internal fun parseFindOutput(output: String): List<String> =
 /** Folder yang nama paketnya sudah tidak terpasang lagi. */
 internal fun leftoverDirs(dirNames: List<String>, installed: Set<String>): List<String> =
     dirNames.filter { it !in installed }
+
+/** Bangun item rincian data aplikasi dari output du pada folder
+ *  Android data: label dari nama paket, keterangan terpasang/sisa
+ *  data dari daftar paket terpasang. Urut terbesar, maks. 15. Hanya
+ *  info (safeToDelete=false, tidak tercentang) — data aplikasi yang
+ *  masih terpasang bukan sampah. */
+internal fun buildAppDataItems(duOutput: String, installed: Set<String>): List<JunkItem> =
+    parseDuOutput(duOutput)
+        .filter { it.second > 0 }
+        .sortedByDescending { it.second }
+        .take(15)
+        .map { (path, size) ->
+            val pkg = path.substringAfterLast("/")
+            val isInstalled = pkg in installed
+            JunkItem(
+                path = path,
+                label = PackageRepository.prettyLabel(pkg),
+                detail = if (isInstalled) "Terpasang • $pkg" else "Sisa data • $pkg",
+                sizeBytes = size,
+                kind = JunkKind.APP_DATA,
+                safeToDelete = false,
+                note = "Hanya info — data aplikasi tidak bisa dihapus dari sini.",
+                selectedByDefault = false
+            )
+        }
+
+/** Bangun item rincian media dari output du pada subfolder DCIM dan
+ *  Download. Urut terbesar, maks. 10. Hanya info (safeToDelete=false,
+ *  tidak tercentang). */
+internal fun buildMediaItems(duOutput: String): List<JunkItem> =
+    parseDuOutput(duOutput)
+        .filter { it.second > 0 }
+        .sortedByDescending { it.second }
+        .take(10)
+        .map { (path, size) ->
+            JunkItem(
+                path = path,
+                label = path.substringAfterLast("/"),
+                detail = path,
+                sizeBytes = size,
+                kind = JunkKind.MEDIA_BREAKDOWN,
+                safeToDelete = false,
+                note = "Hanya info — hapus manual lewat file manager kalau perlu.",
+                selectedByDefault = false
+            )
+        }
 
 /** Folder dasar WhatsApp yang dipakai: baris pertama hasil `ls -d`
  *  (kandidat Android/media didahulukan karena itu lokasi aktif di
