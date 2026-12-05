@@ -3,6 +3,7 @@ package com.arbdevai.drxtool.adb
 import android.content.Context
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -215,7 +216,7 @@ class AdbRepository(private val context: Context) {
     /** Satu percobaan eksekusi perintah yang sudah diberi penanda akhir
      *  ([withEndMarker]). Selesai hanya kalau penanda akhir terbaca;
      *  stream yang tertutup lebih dulu = Incomplete, bukan sukses. */
-    private suspend fun runShellAttempt(markedCommand: String, timeoutMillis: Long): ShellAttempt {
+    private suspend fun CoroutineScope.runShellAttempt(markedCommand: String, timeoutMillis: Long): ShellAttempt {
         return try {
             val stream = manager.openStream("shell:$markedCommand")
             try {
@@ -269,7 +270,7 @@ class AdbRepository(private val context: Context) {
      *  langsung restart begitu perintah diterima, jadi koneksi putus dan
      *  tidak pernah ada respons. Menunggu respons (timeout 30 detik)
      *  selalu salah lapor gagal. */
-    private suspend fun runRebootCommand(command: String): AdbOutcome {
+    private suspend fun CoroutineScope.runRebootCommand(command: String): AdbOutcome {
         return try {
             val stream = manager.openStream("shell:$command")
             try {
