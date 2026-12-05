@@ -11,10 +11,15 @@
          CHANGE_WIFI_STATE izin normal (install-time); izin runtime
          lokasi/perangkat sekitar: API 33+ NEARBY_WIFI_DEVICES
          (neverForLocation — hotspot tidak dipakai untuk lokasi),
-         di bawahnya ACCESS_FINE_LOCATION (maxSdkVersion 32). -->
+         di bawahnya ACCESS_FINE_LOCATION + ACCESS_COARSE_LOCATION
+         (maxSdkVersion 32; lint CoarseFineLocation mewajibkan
+         keduanya bila FINE dideklarasikan). -->
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission
         android:name="android.permission.ACCESS_FINE_LOCATION"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.ACCESS_COARSE_LOCATION"
         android:maxSdkVersion="32" />
     <uses-permission
         android:name="android.permission.NEARBY_WIFI_DEVICES"
