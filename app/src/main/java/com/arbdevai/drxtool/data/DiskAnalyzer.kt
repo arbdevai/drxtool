@@ -14,8 +14,16 @@ enum class JunkKind {
     LOG_FOLDER,
     TELEGRAM_CACHE,
     THUMBDATA,
-    OTA_ZIP
+    OTA_ZIP,
+    // Jenis info saja (v1.4.7): bukan sampah, tidak bisa dihapus dari
+    // aplikasi. Itemnya selalu safeToDelete=false dan tidak tercentang.
+    APP_DATA,
+    MEDIA_BREAKDOWN
 }
+
+/** Jenis kategori yang hanya info (bukan sampah): itemnya tidak boleh
+ *  dipilih/dihapus dan tidak dihitung sebagai sampah terdeteksi. */
+val DISPLAY_ONLY_KINDS: Set<JunkKind> = setOf(JunkKind.APP_DATA, JunkKind.MEDIA_BREAKDOWN)
 
 /** Satu item sampah yang bisa dihapus: satu path di penyimpanan.
  *  [selectedByDefault] true hanya untuk yang aman dan jelas sampah
@@ -49,13 +57,18 @@ data class StorageInfo(
     val freeBytes: Long
 )
 
-/** Hasil satu kali pemindaian Disk Analyzer. */
+/** Hasil satu kali pemindaian Disk Analyzer. Kategori info saja
+ *  (APP_DATA, MEDIA_BREAKDOWN) TIDAK dihitung sebagai sampah —
+ *  data aplikasi dan media user bukan sampah, jadi angka "sampah
+ *  terdeteksi" di layar tidak boleh membengkak karenanya. */
 data class DiskScanResult(
     val storage: StorageInfo?,
     val categories: List<JunkCategory>
 ) {
-    val totalJunkBytes: Long get() = categories.sumOf { it.totalBytes }
-    val totalItems: Int get() = categories.sumOf { it.items.size }
+    val totalJunkBytes: Long
+        get() = categories.filter { it.kind !in DISPLAY_ONLY_KINDS }.sumOf { it.totalBytes }
+    val totalItems: Int
+        get() = categories.filter { it.kind !in DISPLAY_ONLY_KINDS }.sumOf { it.items.size }
 }
 
 /** Hasil satu kali pembersihan. */

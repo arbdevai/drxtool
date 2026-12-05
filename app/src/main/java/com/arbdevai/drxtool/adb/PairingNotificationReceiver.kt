@@ -35,19 +35,36 @@ class PairingNotificationReceiver : BroadcastReceiver() {
                         // Kode pairing TIDAK ditulis ke log (PRD: kode tidak disimpan).
                         DrxLogger.i("PairingNotif", "Pairing dari notifikasi ke $host:$port")
                         val adb = DrxContainer.adb
+                        var pairedHost = host
                         var result = adb.pair(host, port, code)
                         if (!result.success && host != "127.0.0.1") {
                             result = adb.pair("127.0.0.1", port, code)
+                            if (result.success) pairedHost = "127.0.0.1"
                         }
 
                         if (result.success) {
-                            DrxLogger.i("PairingNotif", "Pairing berhasil, mencoba auto-connect...")
-                            val connResult = adb.connectAuto()
-                            PairingNotificationManager.showPairingSuccess(
-                                appContext,
-                                if (connResult.success) "Terhubung ke ADB (Shell UID 2000)"
-                                else "Pairing sukses! Buka aplikasi untuk connect."
-                            )
+                            // Langkah setelah pairing ditentukan dari host
+                            // (v1.4.7): perangkat lain tidak auto-connect
+                            // ke loopback — user memasukkan port connect
+                            // manual dari aplikasi.
+                            when (val followUp = pairFollowUp(pairedHost)) {
+                                is PairFollowUp.AutoConnect -> {
+                                    DrxLogger.i("PairingNotif", "Pairing berhasil, mencoba auto-connect...")
+                                    val connResult = adb.connectAuto()
+                                    PairingNotificationManager.showPairingSuccess(
+                                        appContext,
+                                        if (connResult.success) "Terhubung ke ADB (Shell UID 2000)"
+                                        else "Pairing sukses! Buka aplikasi untuk connect."
+                                    )
+                                }
+                                is PairFollowUp.ManualConnect -> {
+                                    PairingNotificationManager.showPairingSuccess(
+                                        appContext,
+                                        "Pairing ke ${followUp.host} sukses! Buka aplikasi, " +
+                                            "masukkan port connect HP target, lalu ketuk Sambung."
+                                    )
+                                }
+                            }
                             delay(4000)
                             PairingNotificationManager.dismiss(appContext)
                         } else {

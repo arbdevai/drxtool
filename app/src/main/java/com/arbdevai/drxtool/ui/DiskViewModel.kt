@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.arbdevai.drxtool.DrxContainer
 import com.arbdevai.drxtool.adb.DiskAnalyzer
+import com.arbdevai.drxtool.data.DISPLAY_ONLY_KINDS
 import com.arbdevai.drxtool.data.DeepScanResult
 import com.arbdevai.drxtool.data.DiskScanResult
 import com.arbdevai.drxtool.data.HistoryEntry
@@ -150,12 +151,18 @@ class DiskViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleSelect(item: JunkItem) {
+        // Kategori info saja tidak bisa dipilih — lapis pertahanan kedua
+        // (lapis pertama: layar tidak menampilkan checkbox untuknya).
+        // Tanpa ini, data aplikasi terbesar bisa ikut terhapus lewat
+        // clean(), karena isSafeToDelete meloloskan path Android/data.
+        if (item.kind in DISPLAY_ONLY_KINDS) return
         val current = _selectedPaths.value.toMutableSet()
         if (item.path in current) current.remove(item.path) else current.add(item.path)
         _selectedPaths.value = current
     }
 
     fun toggleCategory(kind: JunkKind) {
+        if (kind in DISPLAY_ONLY_KINDS) return
         val items = _result.value?.categories
             ?.firstOrNull { it.kind == kind }?.items ?: return
         val paths = items.map { it.path }.toSet()

@@ -22,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Devices
 import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Tune
@@ -42,6 +41,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,13 +54,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbdevai.drxtool.adb.AdbStatus
+import com.arbdevai.drxtool.adb.FailureAction
+import com.arbdevai.drxtool.adb.connectFailureGuidance
+import com.arbdevai.drxtool.adb.isLoopbackHost
+import com.arbdevai.drxtool.adb.isValidTargetHost
 import com.arbdevai.drxtool.data.SavedConnect
 import com.arbdevai.drxtool.ui.AdbViewModel
 import com.arbdevai.drxtool.ui.components.DeveloperOptionsGuideCard
-import com.arbdevai.drxtool.ui.components.OtherDevicePairingSheet
 import com.arbdevai.drxtool.ui.theme.Volt
-
-private enum class StepState { DONE, ACTIVE, PENDING }
+import kotlinx.coroutines.launch
 
 /** Buka halaman Wireless Debugging di Pengaturan sistem. */
 private fun openWirelessDebugSettings(context: Context) {
@@ -81,13 +83,15 @@ private fun openWirelessDebugSettings(context: Context) {
     }
 }
 
+/** Satu bagian bernomor di layar Sambung perangkat. Isinya selalu
+ *  terlihat — tidak ada langkah yang disembunyikan sampai "gilirannya",
+ *  supaya user bisa melihat seluruh alur dari awal. */
 @Composable
-private fun WizardStep(
+private fun ConnectSection(
     number: Int,
     title: String,
     subtitle: String,
-    state: StepState,
-    content: @Composable () -> Unit = {}
+    content: @Composable () -> Unit
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -105,28 +109,15 @@ private fun WizardStep(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (state == StepState.PENDING) MaterialTheme.colorScheme.surfaceContainerHigh
-                            else Volt
-                        ),
+                        .background(Volt),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (state == StepState.DONE) {
-                        Icon(
-                            Icons.Filled.Check,
-                            contentDescription = null,
-                            tint = Color(0xFF000000),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    } else {
-                        Text(
-                            number.toString(),
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (state == StepState.ACTIVE) Color(0xFF000000)
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text(
+                        number.toString(),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color(0xFF000000)
+                    )
                 }
                 Column(modifier = Modifier.padding(start = 12.dp)) {
                     Text(
@@ -141,11 +132,20 @@ private fun WizardStep(
                     )
                 }
             }
-            if (state != StepState.PENDING) content()
+            content()
         }
     }
 }
 
+/** Satu layar "Sambung perangkat" untuk SEMUA target — HP ini maupun
+ *  HP lain di Wi-Fi yang sama (v1.4.7). Dulu ada dua formulir pairing
+ *  yang berbeda (wizard "Pairing HP Ini" + bottom sheet "Pairing
+ *  Perangkat Lain" dengan tab-nya sendiri) plus form connect manual
+ *  di langkah 3; user butuh 2 percobaan untuk menyambung ke HP
+ *  Samsung karena tidak jelas formulir mana yang benar. Sekarang:
+ *  perangkat tersimpan, satu bagian Pairing, satu bagian Sambung
+ *  manual — dan langkah setelah pairing ditentukan dari host, bukan
+ *  dari menu mana yang dipakai. */
 @Composable
 fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     val status by viewModel.status.collectAsStateWithLifecycle()
@@ -153,7 +153,10 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     val lastResult by viewModel.lastResult.collectAsStateWithLifecycle()
     val discovered by viewModel.discoveredPairing.collectAsStateWithLifecycle()
     val savedConnect by viewModel.savedConnect.collectAsStateWithLifecycle(initialValue = SavedConnect())
+    val pairedRemoteHost by viewModel.pairedRemoteHost.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     var host by rememberSaveable { mutableStateOf("127.0.0.1") }
     var pairPort by rememberSaveable { mutableStateOf("") }
@@ -161,16 +164,6 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     var connectHost by rememberSaveable { mutableStateOf("") }
     var connectPort by rememberSaveable { mutableStateOf("") }
     var pairManual by rememberSaveable { mutableStateOf(false) }
-    var openedSettings by rememberSaveable { mutableStateOf(false) }
-    var showOtherDeviceSheet by rememberSaveable { mutableStateOf(false) }
-    // State sheet Perangkat Lain di-hoist ke sini supaya input tidak hilang
-    // saat sheet ditutup (dulu state-nya hidup di dalam sheet dan lenyap
-    // begitu sheet ditutup setelah pairing gagal).
-    var otherHost by rememberSaveable { mutableStateOf("192.168.1.") }
-    var otherPairPort by rememberSaveable { mutableStateOf("") }
-    var otherPairCode by rememberSaveable { mutableStateOf("") }
-    var otherConnectPort by rememberSaveable { mutableStateOf("") }
-    var otherTab by rememberSaveable { mutableStateOf(0) }
 
     // Izin notifikasi HANYA diminta sekali dari dialog Home (dengan
     // penjelasan) — dulu ConnectScreen juga langsung meminta sendiri tanpa
@@ -188,7 +181,6 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
         if (saved.pairPort > 0 && pairPort.isEmpty()) pairPort = saved.pairPort.toString()
         if (saved.connectHost.isNotEmpty() && connectHost.isEmpty()) connectHost = saved.connectHost
         if (saved.connectPort > 0 && connectPort.isEmpty()) connectPort = saved.connectPort.toString()
-        if (saved.pairHost.isNotEmpty() && otherHost == "192.168.1.") otherHost = saved.pairHost
     }
 
     LaunchedEffect(discovered) {
@@ -198,6 +190,13 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             if (host == "127.0.0.1") host = found.host
             if (connectHost.isEmpty()) connectHost = found.host
         }
+    }
+
+    // Setelah pairing HP lain berhasil, host sambung manual otomatis
+    // terisi host itu — user tinggal memasukkan port connect-nya.
+    LaunchedEffect(pairedRemoteHost) {
+        val remote = pairedRemoteHost
+        if (remote != null) connectHost = remote
     }
 
     LaunchedEffect(lastResult) {
@@ -211,47 +210,54 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
         AdbStatus.Paired -> "Sudah pairing"
         AdbStatus.Connecting -> "Menghubungkan..."
         AdbStatus.Connected -> "Terhubung"
-        is AdbStatus.Error -> "Error"
+        is AdbStatus.Error -> "Gagal"
     }
     val statusDetail = when (status) {
         AdbStatus.Connected -> "Shell UID 2000 aktif — siap debloat"
         AdbStatus.Paired -> "Pairing berhasil, menghubungkan..."
         is AdbStatus.Error -> (status as AdbStatus.Error).message
-        else -> "Tanpa Shizuku, tanpa PC. Pairing SPAKE2 + TLS 1.3 langsung ke adbd perangkat ini."
+        else -> "Tanpa Shizuku, tanpa PC. Pairing SPAKE2 + TLS 1.3 langsung ke adbd perangkat."
     }
 
-    val step1Done = openedSettings || status is AdbStatus.Paired ||
-        status is AdbStatus.Connected || status is AdbStatus.Connecting ||
-        status is AdbStatus.Pairing
-    val step2Done = status is AdbStatus.Paired || status is AdbStatus.Connected
-    val step1State = if (step1Done) StepState.DONE else StepState.ACTIVE
-    val step2State = when {
-        step2Done -> StepState.DONE
-        step1Done -> StepState.ACTIVE
-        else -> StepState.PENDING
-    }
-    val step3State = when {
-        isConnected -> StepState.DONE
-        step2Done -> StepState.ACTIVE
-        else -> StepState.PENDING
+    val pairDone = status is AdbStatus.Paired || status is AdbStatus.Connected
+    val pairHost = if (pairManual) host.trim() else discovered?.host ?: host
+    val pairIsRemote = pairHost.isNotEmpty() && !isLoopbackHost(pairHost)
+    val pairHostValid = !pairManual || host.isBlank() || isValidTargetHost(host)
+    val manualHostValid = connectHost.isBlank() || isValidTargetHost(connectHost)
+
+    val onFailureAction: (FailureAction) -> Unit = { action ->
+        when (action) {
+            FailureAction.REQUEST_NEW_CODE -> {
+                pairCode = ""
+                showMessage("Buka dialog pairing baru di HP target, lalu masukkan kode barunya di bagian Pairing.")
+                scope.launch { scrollState.animateScrollTo(0) }
+            }
+            FailureAction.GO_MANUAL_CONNECT -> {
+                showMessage("Isi port connect HP target di bagian Sambung manual di bawah.")
+                scope.launch { scrollState.animateScrollTo(scrollState.maxValue) }
+            }
+            FailureAction.CHECK_NETWORK, FailureAction.RETRY -> {
+                showMessage("Periksa Wi-Fi kedua HP, lalu coba lagi.")
+            }
+        }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .imePadding()
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                "Koneksi ADB",
+                "Sambung perangkat",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
-                "Pairing nirkabel cepat dengan notifikasi otomatis",
+                "HP ini atau HP lain di Wi-Fi yang sama — satu alur",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -303,67 +309,143 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             }
         }
 
-        // 4. Panduan Opsi Pengembang per Merk HP (Xiaomi, Samsung, Oppo, Vivo, dll)
-        DeveloperOptionsGuideCard()
-
-        // 3. Menu Pairing Perangkat Lain (Other Device)
-        Card(
-            onClick = { showOtherDeviceSheet = true },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-            )
-        ) {
-            Row(
-                modifier = Modifier.padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically
+        // Panduan saat gagal: apa yang terjadi + langkah berikutnya.
+        val errorStatus = status as? AdbStatus.Error
+        if (errorStatus != null) {
+            val guidance = connectFailureGuidance(errorStatus.message)
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                )
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(Volt),
-                    contentAlignment = Alignment.Center
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        Icons.Filled.Devices,
-                        contentDescription = null,
-                        tint = Color.Black,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f).padding(start = 12.dp)) {
                     Text(
-                        "Pairing Perangkat Lain (Other Device)",
+                        guidance.title,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        "Hubungkan HP lain, tablet, atau emulator di jaringan yang sama",
+                        guidance.body,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    OutlinedButton(
+                        onClick = { onFailureAction(guidance.action) },
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text(guidance.actionLabel)
+                    }
                 }
-                Icon(
-                    Icons.Filled.ArrowForward,
-                    contentDescription = null,
-                    tint = Volt,
-                    modifier = Modifier.size(20.dp)
-                )
             }
         }
 
-        // Langkah 1: Buka Settings
-        WizardStep(
+        // Setelah pairing HP lain berhasil: langkah berikutnya adalah
+        // sambung manual (port pairing sudah tidak berlaku).
+        val remoteHost = pairedRemoteHost
+        if (remoteHost != null && !isConnected) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Pairing ke $remoteHost berhasil",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Volt
+                    )
+                    Text(
+                        "Port pairing sudah tidak berlaku. Masukkan port connect dari halaman " +
+                            "Debugging Nirkabel HP target di bagian Sambung manual di bawah " +
+                            "(host sudah terisi), lalu ketuk Sambung.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { scope.launch { scrollState.animateScrollTo(scrollState.maxValue) } },
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text("Ke Sambung manual")
+                        }
+                        TextButton(onClick = { viewModel.clearPairedRemoteHost() }) {
+                            Text("Tutup")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Perangkat tersimpan: sambung ulang satu ketukan ke perangkat
+        // yang terakhir dipakai.
+        val saved = savedConnect
+        if (saved.connectHost.isNotEmpty() && saved.connectPort > 0 && !isConnected) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer
+                )
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "Perangkat tersimpan",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        "Terakhir tersambung: ${saved.connectHost}:${saved.connectPort}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (saved.pairHost.isNotEmpty() && saved.pairPort > 0) {
+                        Text(
+                            "Pair terakhir: ${saved.pairHost}:${saved.pairPort}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(
+                        onClick = {
+                            if (isLoopbackHost(saved.connectHost)) viewModel.connectAuto()
+                            else viewModel.connectManual(saved.connectHost, saved.connectPort)
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(20.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Volt,
+                            contentColor = Color(0xFF000000)
+                        )
+                    ) {
+                        Text("Sambungkan lagi", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        // Bagian 1: Pairing — HP ini atau HP lain, formulirnya sama.
+        ConnectSection(
             number = 1,
-            title = "Buka Pengaturan Developer",
-            subtitle = "Nyalakan Debugging Nirkabel > Sambungkan dengan kode",
-            state = step1State
+            title = "Pairing",
+            subtitle = "Buka dialog pairing di HP yang mau disambung (HP ini atau HP lain)"
         ) {
             Button(
                 onClick = {
-                    openedSettings = true
                     viewModel.startDiscovery()
                     openWirelessDebugSettings(context)
                 },
@@ -411,18 +493,12 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     )
                 }
             }
-        }
 
-        // Langkah 2: Pairing
-        WizardStep(
-            number = 2,
-            title = "Pairing HP Ini",
-            subtitle = "Bisa lewat notifikasi status bar atau form di bawah",
-            state = step2State
-        ) {
-            if (step2Done) {
+            if (pairDone) {
                 Text(
-                    "Pairing berhasil.",
+                    "Pairing berhasil." +
+                        if (pairedRemoteHost != null) " Lanjut ke bagian Sambung manual di bawah."
+                        else "",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.Bold,
                     color = Volt
@@ -458,7 +534,7 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     }
                 } else if (!pairManual) {
                     Text(
-                        "Mencari layanan pairing... Buka dialog 'Sambungkan perangkat dengan kode' di Pengaturan, atau isi manual.",
+                        "Mencari layanan pairing... Buka dialog 'Sambungkan perangkat dengan kode' di Pengaturan HP target, atau isi manual.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -468,11 +544,19 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     OutlinedTextField(
                         value = host,
                         onValueChange = { host = it },
-                        label = { Text("Host / IP HP") },
+                        label = { Text("Host / IP HP target") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        isError = !pairHostValid
                     )
+                    if (!pairHostValid) {
+                        Text(
+                            "IP belum lengkap — contoh: 192.168.1.50",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     OutlinedTextField(
                         value = pairPort,
                         onValueChange = { pairPort = it.filter { c -> c.isDigit() } },
@@ -504,13 +588,14 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                 Button(
                     onClick = {
                         val port = pairPort.toIntOrNull()
-                        val pairHost = if (pairManual) host.trim() else found?.host ?: host
-                        if (port != null && pairCode.length == 6 && pairHost.isNotEmpty()) {
-                            viewModel.pair(pairHost, port, pairCode)
+                        val targetHost = if (pairManual) host.trim() else found?.host ?: host
+                        if (port != null && pairCode.length == 6 && targetHost.isNotEmpty()) {
+                            viewModel.pair(targetHost, port, pairCode)
                         }
                     },
                     enabled = !busy && pairCode.length == 6 && pairPort.isNotEmpty() &&
-                        (!pairManual || host.isNotBlank()) && (pairManual || found != null),
+                        pairHostValid && (!pairManual || host.isNotBlank()) &&
+                        (pairManual || found != null),
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(
@@ -525,7 +610,13 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                             strokeWidth = 2.dp
                         )
                     } else {
-                        Text("Pair & Connect", fontWeight = FontWeight.Bold)
+                        // Label jujur soal apa yang terjadi setelah pairing:
+                        // HP ini langsung tersambung, HP lain butuh port
+                        // connect manual (lihat kartu panduan di atas).
+                        Text(
+                            if (pairIsRemote) "Pair perangkat" else "Pair & Sambung",
+                            fontWeight = FontWeight.Bold
+                        )
                         Icon(
                             Icons.Filled.ArrowForward,
                             contentDescription = null,
@@ -536,12 +627,12 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             }
         }
 
-        // Langkah 3: Terhubung
-        WizardStep(
-            number = 3,
-            title = "Status Koneksi",
-            subtitle = "Otomatis tersambung setelah pairing selesai",
-            state = step3State
+        // Bagian 2: Sambung manual — untuk perangkat yang sudah pernah
+        // di-pair. Port connect BERBEDA dari port pairing.
+        ConnectSection(
+            number = 2,
+            title = "Sambung manual",
+            subtitle = "Untuk perangkat yang sudah pernah di-pair — pakai port connect, bukan port pairing"
         ) {
             if (isConnected) {
                 Text(
@@ -581,15 +672,23 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     OutlinedTextField(
                         value = connectHost,
                         onValueChange = { connectHost = it },
-                        label = { Text("Host / IP HP") },
+                        label = { Text("Host / IP HP target") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        shape = RoundedCornerShape(16.dp)
+                        shape = RoundedCornerShape(16.dp),
+                        isError = !manualHostValid
                     )
+                    if (!manualHostValid) {
+                        Text(
+                            "IP belum lengkap — contoh: 192.168.1.50",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                     OutlinedTextField(
                         value = connectPort,
                         onValueChange = { connectPort = it.filter { c -> c.isDigit() } },
-                        label = { Text("Port connect (manual)") },
+                        label = { Text("Port connect") },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -608,11 +707,12 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                                     viewModel.connectManual(connectHost.trim(), port)
                                 }
                             },
-                            enabled = !busy && connectPort.isNotEmpty() && connectHost.isNotBlank(),
+                            enabled = !busy && connectPort.isNotEmpty() && connectHost.isNotBlank() &&
+                                manualHostValid,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(16.dp)
                         ) {
-                            Text("Connect Manual")
+                            Text("Sambungkan")
                         }
                         OutlinedButton(
                             onClick = { viewModel.connectAuto() },
@@ -627,29 +727,13 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
             }
         }
 
+        // Panduan Opsi Pengembang per Merk HP (Xiaomi, Samsung, Oppo, Vivo, dll)
+        DeveloperOptionsGuideCard()
+
         Text(
             "Setelah selesai, matikan Wireless Debugging di Settings. Kunci RSA tersimpan di file privat aplikasi dan dipakai lagi saat pairing berikutnya.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-
-    if (showOtherDeviceSheet) {
-        OtherDevicePairingSheet(
-            onDismiss = { showOtherDeviceSheet = false },
-            onPair = { h, p, c -> viewModel.pair(h, p, c) },
-            onConnectManual = { h, p -> viewModel.connectManual(h, p) },
-            busy = busy,
-            targetHost = otherHost,
-            onTargetHostChange = { otherHost = it },
-            pairPort = otherPairPort,
-            onPairPortChange = { otherPairPort = it },
-            pairCode = otherPairCode,
-            onPairCodeChange = { otherPairCode = it },
-            connectPort = otherConnectPort,
-            onConnectPortChange = { otherConnectPort = it },
-            selectedTab = otherTab,
-            onSelectedTabChange = { otherTab = it }
         )
     }
 }

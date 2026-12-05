@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.arbdevai.drxtool.data.DISPLAY_ONLY_KINDS
 import com.arbdevai.drxtool.data.JunkKind
 import com.arbdevai.drxtool.data.PackageRepository
 import com.arbdevai.drxtool.ui.DiskViewModel
@@ -391,17 +392,23 @@ fun DiskAnalyzerScreen(
                 val allSelected = category.items.all { it.path in selectedPaths }
                 val showAll = category.kind in showAllKinds
                 val visibleItems = if (showAll) category.items else category.items.take(5)
+                // Kategori info saja (data aplikasi terbesar, media &
+                // unduhan): bukan sampah, jadi tidak ada checkbox pilih
+                // semua — barisnya juga tanpa checkbox (lihat di bawah).
+                val isDisplayOnly = category.kind in DISPLAY_ONLY_KINDS
 
                 item {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Checkbox(
-                            checked = allSelected,
-                            onCheckedChange = { viewModel.toggleCategory(category.kind) },
-                            colors = CheckboxDefaults.colors(checkedColor = Volt)
-                        )
+                        if (!isDisplayOnly) {
+                            Checkbox(
+                                checked = allSelected,
+                                onCheckedChange = { viewModel.toggleCategory(category.kind) },
+                                colors = CheckboxDefaults.colors(checkedColor = Volt)
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 category.title,
@@ -409,7 +416,8 @@ fun DiskAnalyzerScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                "${category.items.size} item • ${PackageRepository.formatSize(category.totalBytes)}",
+                                "${category.items.size} item • ${PackageRepository.formatSize(category.totalBytes)}" +
+                                    if (isDisplayOnly) " • hanya info" else "",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -429,11 +437,15 @@ fun DiskAnalyzerScreen(
                             modifier = Modifier.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Checkbox(
-                                checked = junk.path in selectedPaths,
-                                onCheckedChange = { viewModel.toggleSelect(junk) },
-                                colors = CheckboxDefaults.colors(checkedColor = Volt)
-                            )
+                            // Item info saja tidak bisa dipilih — tidak ada
+                            // checkbox, jadi tidak ada jalan ke clean().
+                            if (junk.kind !in DISPLAY_ONLY_KINDS) {
+                                Checkbox(
+                                    checked = junk.path in selectedPaths,
+                                    onCheckedChange = { viewModel.toggleSelect(junk) },
+                                    colors = CheckboxDefaults.colors(checkedColor = Volt)
+                                )
+                            }
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
@@ -450,7 +462,10 @@ fun DiskAnalyzerScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
-                                if (!junk.safeToDelete) {
+                                // "Hati-hati" hanya untuk sampah yang bisa
+                                // dihapus tapi berisiko; item info saja
+                                // sudah dijelaskan lewat catatan di bawah.
+                                if (!junk.safeToDelete && junk.kind !in DISPLAY_ONLY_KINDS) {
                                     StatusChip("Hati-hati")
                                 }
                                 if (junk.note.isNotEmpty()) {

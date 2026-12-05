@@ -8,8 +8,10 @@ import com.arbdevai.drxtool.adb.AdbOutcome
 import com.arbdevai.drxtool.adb.DrxLogger
 import com.arbdevai.drxtool.adb.AdbStatus
 import com.arbdevai.drxtool.adb.DiscoveredPairing
+import com.arbdevai.drxtool.adb.PairFollowUp
 import com.arbdevai.drxtool.adb.PairingDiscovery
 import com.arbdevai.drxtool.adb.PairingNotificationManager
+import com.arbdevai.drxtool.adb.pairFollowUp
 import com.arbdevai.drxtool.data.ConnectPrefs
 import com.arbdevai.drxtool.data.SavedConnect
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +32,15 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
     private val connectPrefs = ConnectPrefs(application.applicationContext)
     /** Host & port terakhir yang dipakai — form Koneksi terisi otomatis. */
     val savedConnect: Flow<SavedConnect> = connectPrefs.saved
+    private val _pairedRemoteHost = MutableStateFlow<String?>(null)
+    /** Host perangkat lain yang sudah berhasil di-pair tapi belum
+     *  tersambung — port pairing sudah tidak berlaku, user harus
+     *  memasukkan port connect-nya di bagian Sambung manual. */
+    val pairedRemoteHost: StateFlow<String?> = _pairedRemoteHost.asStateFlow()
+
+    fun clearPairedRemoteHost() {
+        _pairedRemoteHost.value = null
+    }
 
     init {
         viewModelScope.launch {
@@ -70,24 +81,38 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
         super.onCleared()
     }
 
-    /** Pair lalu langsung auto-connect, jadi satu ketukan. Kalau pairing ke
-     *  host hasil discovery gagal, coba sekali lagi ke 127.0.0.1 sebelum
-     *  menyerah (adbd tidak selalu menerima loopback, dan sebaliknya). */
+    /** Pair lalu sambung. Kalau pairing ke host hasil discovery gagal,
+     *  coba sekali lagi ke 127.0.0.1 sebelum menyerah (adbd tidak selalu
+     *  menerima loopback, dan sebaliknya). Langkah setelah pairing
+     *  ditentukan dari host yang BERHASIL di-pair (v1.4.7): perangkat
+     *  ini langsung auto-connect; perangkat lain TIDAK — port pairing
+     *  sudah tidak berlaku, user memasukkan port connect manual. */
     fun pair(host: String, port: Int, code: String) {
         viewModelScope.launch {
             _busy.value = true
-            connectPrefs.savePair(host, port)
             DrxLogger.i("ADB", "Pair ditekan: $host:$port")
+            var pairedHost = host.trim()
             var result = adb.pair(host, port, code)
             if (!result.success && host != "127.0.0.1") {
                 _lastResult.value = "Pair ke $host gagal, coba 127.0.0.1..."
                 result = adb.pair("127.0.0.1", port, code)
+                if (result.success) pairedHost = "127.0.0.1"
             }
             _lastResult.value = result.output
             if (result.success) {
-                _lastResult.value = "Pairing berhasil. Menghubungkan..."
-                val connResult: AdbOutcome = adb.connectAuto()
-                _lastResult.value = connResult.output
+                connectPrefs.savePair(pairedHost, port)
+                when (val followUp = pairFollowUp(pairedHost)) {
+                    is PairFollowUp.AutoConnect -> {
+                        _lastResult.value = "Pairing berhasil. Menghubungkan..."
+                        val connResult: AdbOutcome = adb.connectAuto()
+                        _lastResult.value = connResult.output
+                    }
+                    is PairFollowUp.ManualConnect -> {
+                        _pairedRemoteHost.value = followUp.host
+                        _lastResult.value = "Pairing ke ${followUp.host} berhasil. " +
+                            "Masukkan port connect HP target di bagian Sambung manual, lalu ketuk Sambung."
+                    }
+                }
             }
             _busy.value = false
         }
@@ -107,6 +132,7 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
             _busy.value = true
             connectPrefs.saveConnect(host, port)
             val result = adb.connectManual(host, port)
+            if (result.success) _pairedRemoteHost.value = null
             _lastResult.value = result.output
             _busy.value = false
         }
@@ -115,6 +141,7 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnect() {
         viewModelScope.launch {
             adb.disconnect()
+            _pairedRemoteHost.value = null
             _lastResult.value = "Terputus dari ADB."
         }
     }
@@ -123,6 +150,7 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _busy.value = true
             adb.resetKeys()
+            _pairedRemoteHost.value = null
             _lastResult.value = "Kunci ADB dihapus. Pairing ulang diperlukan."
             _busy.value = false
         }
