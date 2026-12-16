@@ -4,12 +4,24 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Pure White Silhouette for System Dynamic Color Engine -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3"
+        android:pathData="M38,34h32a8,8 0,0 1,8 8v24a8,8 0,0 1,-8 8h-32a8,8 0,0 1,-8 -8v-24a8,8 0,0 1,8 -8z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="2.5"
+        android:pathData="M30,44h48" />
     <path
         android:fillColor="#FFFFFFFF"
+        android:pathData="M34.2,39a1.8,1.8 0,1 0,3.6 0a1.8,1.8 0,1 0,-3.6 0M40.2,39a1.8,1.8 0,1 0,3.6 0a1.8,1.8 0,1 0,-3.6 0M46.2,39a1.8,1.8 0,1 0,3.6 0a1.8,1.8 0,1 0,-3.6 0" />
+    <path
+        android:fillColor="#00000000"
         android:strokeColor="#FFFFFFFF"
-        android:strokeWidth="1.5"
+        android:strokeWidth="5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M24,28 L84,28 A6,6 0 0,1 90,34 L90,76 A6,6 0 0,1 84,82 L24,82 A6,6 0 0,1 18,76 L18,34 A6,6 0 0,1 24,28 Z M30,52 L42,61 L30,70 M48,67 L66,67" />
+        android:pathData="M39,52l8,7l-8,7M52,66h14" />
 </vector>

@@ -812,3 +812,36 @@
   Bagian 2 lalu Sambung — langsung terhubung); (6) tombol "Matikan
   hotspot" mematikan hotspot; pindah ke layar Debloat saat terhubung
   TIDAK mematikan hotspot (koneksi tetap jalan).
+
+## v1.4.9 — Ikon launcher vector murni (2026-12-16)
+- Laporan user: ikon DrxTool terlihat aneh saat tema ikon dipasang.
+  Verifikasi file membuktikan tiga akar masalah: (1) semua legacy PNG
+  `mipmap-*/ic_launcher.png` dan `ic_launcher_round.png` (48/72/96/
+  144/192) hanya berisi satu warna hitam polos RGBA(0,0,0,255), dan
+  square identik dengan round; (2) adaptive foreground lama menggambar
+  badan terminal #1E1E1E dari x 18–90, y 28–82 pada viewport 108 di
+  atas background hitam, sehingga tepi keluar safe zone dan bentuknya
+  tile-di-dalam-tile saat kena mask launcher/tema; (3) monochrome lama
+  adalah rounded-rectangle terisi putih penuh dengan prompt/underscore
+  putih di atasnya, sehingga detail hilang dan themed icon menjadi
+  blob.
+- Perbaikan: master baru `design/ic_launcher.svg` murni vector (rect,
+  circle, path; tanpa text, image tertanam, font, script, atau glyph
+  emoji/Unicode). Identitas dipertahankan: background hitam, frame
+  terminal netral, prompt putih, underscore volt lime #C6F135, tiga
+  titik header kecil. Adaptive background tetap full-bleed hitam;
+  foreground transparan dengan frame x 30–78, y 34–74 (di dalam safe
+  zone), tanpa badan besar yang double-mask. Monochrome sekarang
+  outline frame/header + prompt + underscore dengan negative space,
+  bukan siluet terisi.
+- Legacy PNG semua density dirender langsung per ukuran target dari
+  geometri master yang sama (supersampling, bukan upscale). Square
+  dan round berbeda; round memiliki alpha 0 di empat sudut/luar
+  lingkaran. Audit otomatis: SVG tidak mengandung `<text`, `<image`,
+  `data:image`, font, script, atau href; PNG 48/72/96/144/192 semua
+  berdimensi benar dan multi-warna.
+- Versi: 1.4.9 / versionCode 22.
+- SMOKE TEST WAJIB di HP: update aplikasi, cek ikon normal tidak
+  hitam polos dan tidak terpotong pada mask lingkaran/squircle/
+  rounded-square; aktifkan themed icon/monochrome dan pastikan frame,
+  prompt, serta underscore tetap terbaca, bukan blob.
