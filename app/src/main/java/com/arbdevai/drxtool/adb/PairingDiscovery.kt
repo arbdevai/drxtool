@@ -35,9 +35,12 @@ class PairingDiscovery(context: Context) {
             val host = serviceInfo.host?.hostAddress
             val port = serviceInfo.port
             if (host != null && port > 0) {
+                val previous = _discovered.value
                 _discovered.value = DiscoveredPairing(host, port)
                 discoveredServiceName = serviceInfo.serviceName
-                DrxLogger.d("Pairing", "Layanan pairing ditemukan: $host:$port")
+                if (previous?.host != host || previous.port != port) {
+                    DrxLogger.d("Pairing", "Layanan pairing ditemukan: $host:$port")
+                }
             }
         }
     }
@@ -58,8 +61,17 @@ class PairingDiscovery(context: Context) {
             // Hanya hapus kalau layanan yang hilang adalah yang sedang
             // ditampilkan — layanan lain yang masih ter-resolve tetap berlaku.
             if (serviceInfo.serviceName == discoveredServiceName) {
+                val lost = _discovered.value
                 _discovered.value = null
                 discoveredServiceName = null
+                // Port pairing ephemeral: layanan hilang = dialog
+                // tertutup/port berubah, deteksi lama jadi basi dan
+                // tidak boleh dipakai tombol Pair lagi (v1.4.10).
+                DrxLogger.d(
+                    "Pairing",
+                    "Layanan pairing hilang: ${lost?.host}:${lost?.port} " +
+                        "(dialog tertutup/port berubah, deteksi basi)"
+                )
             }
         }
 

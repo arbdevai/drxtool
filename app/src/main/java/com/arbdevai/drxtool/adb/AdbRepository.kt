@@ -72,9 +72,17 @@ class AdbRepository(private val context: Context) {
                 AdbOutcome(false, "Pairing gagal.")
             }
         } catch (t: Throwable) {
-            val msg = "Pairing gagal: ${t.message ?: t.javaClass.simpleName}"
+            // Detail mentah tetap masuk log untuk diagnosis, tetapi yang
+            // ditampilkan ke user adalah terjemahan + langkah berikutnya
+            // (v1.4.10) — ECONNREFUSED mentah tidak memberi tahu apa-apa.
+            val detail = t.message ?: t.javaClass.simpleName
+            DrxLogger.e("ADB", "Pairing gagal: $detail")
+            val msg = if (isConnectionRefused(detail)) {
+                pairingRefusedMessage(host, port)
+            } else {
+                "Pairing gagal: $detail"
+            }
             _status.value = AdbStatus.Error(msg)
-            DrxLogger.e("ADB", msg)
             AdbOutcome(false, msg)
         }
     }
@@ -117,9 +125,14 @@ class AdbRepository(private val context: Context) {
                 AdbOutcome(false, "Connect gagal.")
             }
         } catch (t: Throwable) {
-            val msg = "Connect gagal: ${t.message ?: t.javaClass.simpleName}"
+            val detail = t.message ?: t.javaClass.simpleName
+            DrxLogger.e("ADB", "Connect gagal: $detail")
+            val msg = if (isConnectionRefused(detail)) {
+                connectRefusedMessage(host, port)
+            } else {
+                "Connect gagal: $detail"
+            }
             _status.value = AdbStatus.Error(msg)
-            DrxLogger.e("ADB", msg)
             AdbOutcome(false, msg)
         }
     }

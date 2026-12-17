@@ -845,3 +845,36 @@
   hitam polos dan tidak terpotong pada mask lingkaran/squircle/
   rounded-square; aktifkan themed icon/monochrome dan pastikan frame,
   prompt, serta underscore tetap terbaca, bukan blob.
+
+## v1.4.10 — Bug port pairing basi (2026-12-17)
+- Kejadian nyata (log user, HP tamu 192.168.1.5): discovery menemukan
+  port pairing 35971, lalu 35403, lalu 42847 (dialog dibuka ulang),
+  tetapi tombol Pair tetap menembak 36235 dari field lama dan
+  ECONNREFUSED tiga kali, plus fallback 127.0.0.1 ikut refused.
+  Akar bug di ConnectScreen: discovery hanya mengisi port kalau field
+  kosong (`if (pairPort.isEmpty())`), padahal field sudah terisi port
+  pairing tersimpan; tombol memakai host segar + port basi. Pola
+  perbaikan meniru DevMCP v0.6.1 yang terbukti live hari yang sama
+  (pair+connect HP tamu Infinix X6515, adb_shell uid=2000).
+- Perbaikan: deteksi segar selalu menimpa host/port pairing dan port
+  connect host-sama; port pairing tersimpan tidak pernah di-prefill
+  lagi; target tombol dipilih `choosePairingTarget` (ConnectFlow);
+  layanan hilang = deteksi basi (tombol mati, kode sesi lama
+  dibersihkan, notifikasi basi ditarik kembali ke "mencari", log
+  D/Pairing layanan hilang); port berubah sesudah kode diketik =
+  peringatan kode mungkin ganti + log; fallback loopback hanya untuk
+  IP HP ini sendiri (`shouldTryLoopbackFallback`), tidak pernah untuk
+  HP orang lain (UI + receiver notifikasi); ECONNREFUSED diterjemahkan
+  ke arahan manusia (detail mentah tetap di log); log Pair ditekan
+  mencatat sumber port (deteksi otomatis/isi manual), kode tidak
+  pernah dicatat.
+- Unit test ConnectFlowTest +6: deteksi 42847 menang atas manual basi
+  36235, manual hanya bila discovery kosong/eksplisit, penandaan basi,
+  port connect host lain tidak dipakai, fallback loopback hanya HP
+  sendiri, terjemahan refused + panduan aksinya.
+- Versi: 1.4.10 / versionCode 23.
+- SMOKE TEST WAJIB di HP (dua HP): buka dialog pairing di HP target,
+  tunggu deteksi, tutup/buka ulang dialog (port ganti) — kartu deteksi
+  dan tombol harus mengikuti port baru; tutup dialog — tombol mati
+  dengan pesan basi; ketik kode lalu Pair & Sambung satu ketuk sampai
+  Terhubung; pairing HP sendiri tetap jalan.

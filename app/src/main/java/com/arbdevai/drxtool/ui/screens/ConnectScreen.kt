@@ -48,6 +48,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -64,7 +65,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.arbdevai.drxtool.adb.AdbStatus
 import com.arbdevai.drxtool.adb.FailureAction
 import com.arbdevai.drxtool.adb.HotspotState
+import com.arbdevai.drxtool.adb.DrxLogger
+import com.arbdevai.drxtool.adb.choosePairingTarget
 import com.arbdevai.drxtool.adb.connectFailureGuidance
+import com.arbdevai.drxtool.adb.isStalePairingPort
+import com.arbdevai.drxtool.adb.sameHost
 import com.arbdevai.drxtool.adb.formatHotspotCredentials
 import com.arbdevai.drxtool.adb.hotspotRuntimePermission
 import com.arbdevai.drxtool.adb.isLoopbackHost
@@ -203,6 +208,13 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
     var connectHost by rememberSaveable { mutableStateOf("") }
     var connectPort by rememberSaveable { mutableStateOf("") }
     var pairManual by rememberSaveable { mutableStateOf(false) }
+    // Port deteksi yang layanannya sudah hilang (dialog tertutup/port
+    // berubah) — port basi, tombol Pair mati selama field masih
+    // menunjuk port itu (v1.4.10).
+    var stalePairingPort by rememberSaveable { mutableStateOf<Int?>(null) }
+    // Pengingat saat port pairing berubah sesudah kode diketik: kode
+    // dialog lama mungkin tidak berlaku untuk dialog baru.
+    var pairCodeWarning by rememberSaveable { mutableStateOf("") }
 
     // Izin notifikasi HANYA diminta sekali dari dialog Home (dengan
     // penjelasan) — dulu ConnectScreen juga langsung meminta sendiri tanpa
@@ -220,34 +232,78 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
         }
     }
 
-    // Isi form dari host & port terakhir yang dipakai (hanya kalau field
-    // masih di nilai awal — jangan menimpa yang sedang diketik user).
+    // Isi form dari host terakhir yang dipakai (hanya kalau field
+    // masih di nilai awal). Port pairing tersimpan TIDAK PERNAH diisi
+    // lagi (v1.4.10): port itu ephemeral dan sudah mati begitu dialog
+    // pairing ditutup — prefill port tersimpan adalah separuh akar bug
+    // port basi 2026-12-17 (field terisi 36235 lama, discovery tidak
+    // menimpanya, tombol Pair menembak port mati tiga kali).
     LaunchedEffect(savedConnect) {
         val saved = savedConnect
         if (saved.pairHost.isNotEmpty() && host == "127.0.0.1") host = saved.pairHost
-        if (saved.pairPort > 0 && pairPort.isEmpty()) pairPort = saved.pairPort.toString()
         if (saved.connectHost.isNotEmpty() && connectHost.isEmpty()) connectHost = saved.connectHost
         if (saved.connectPort > 0 && connectPort.isEmpty()) connectPort = saved.connectPort.toString()
     }
 
+    // Deteksi segar SELALU menang atas field lama (v1.4.10): host dan
+    // port pairing ditimpa setiap deteksi baru, bukan hanya saat field
+    // kosong. Layanan hilang = dialog tertutup/port berubah: tandai
+    // basi, bersihkan kode sesi lama, tombol Pair mati sampai deteksi
+    // segar atau port manual diganti port dialog baru.
+    var previousDiscovered by remember {
+        mutableStateOf<com.arbdevai.drxtool.adb.DiscoveredPairing?>(null)
+    }
     LaunchedEffect(discovered) {
         val found = discovered
+        val previous = previousDiscovered
         if (found != null) {
-            if (pairPort.isEmpty()) pairPort = found.port.toString()
-            if (host == "127.0.0.1") host = found.host
-            if (connectHost.isEmpty()) connectHost = found.host
+            if (previous != null &&
+                (previous.host != found.host || previous.port != found.port)
+            ) {
+                DrxLogger.d(
+                    "Pairing",
+                    "Port pairing berubah: ${previous.host}:${previous.port} -> " +
+                        "${found.host}:${found.port}"
+                )
+                if (pairCode.isNotEmpty()) {
+                    pairCodeWarning =
+                        "Port pairing berubah ke ${found.port} — kode mungkin ikut " +
+                            "ganti. Cocokkan kode dengan dialog pairing yang sekarang terbuka."
+                }
+            }
+            host = found.host
+            pairPort = found.port.toString()
+            stalePairingPort = null
+            if (connectHost.isEmpty() ||
+                (previous != null && sameHost(connectHost, previous.host))
+            ) {
+                connectHost = found.host
+            }
+        } else if (previous != null) {
+            stalePairingPort = previous.port
+            pairCode = ""
+            pairCodeWarning = ""
+            DrxLogger.d(
+                "Pairing",
+                "Deteksi basi: port ${previous.port} tidak berlaku lagi, " +
+                    "kode sesi lama dibersihkan"
+            )
         }
+        previousDiscovered = found
     }
 
-    // Port connect terisi otomatis dari layanan connect yang ditemukan
-    // (v1.4.8) — hanya kalau host-nya cocok dengan host connect yang
-    // sedang diisi, supaya tidak tertukar dengan HP lain yang juga
-    // mengiklankan layanan connect.
+    // Port connect dari layanan connect yang ditemukan (v1.4.8) —
+    // deteksi segar untuk host yang sama selalu menang atas field lama
+    // (v1.4.10), tetapi port dari host LAIN tidak pernah dipakai,
+    // supaya tidak tertukar dengan HP lain yang juga mengiklankan
+    // layanan connect.
     LaunchedEffect(discoveredConnect) {
         val found = discoveredConnect
-        if (found != null && connectPort.isEmpty()) {
+        if (found != null) {
             if (connectHost.isEmpty()) connectHost = found.host
-            if (connectHost == found.host) connectPort = found.port.toString()
+            if (sameHost(connectHost, found.host)) {
+                connectPort = found.port.toString()
+            }
         }
     }
 
@@ -469,13 +525,6 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    if (saved.pairHost.isNotEmpty() && saved.pairPort > 0) {
-                        Text(
-                            "Pair terakhir: ${saved.pairHost}:${saved.pairPort}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
                     Button(
                         onClick = {
                             if (isLoopbackHost(saved.connectHost)) viewModel.connectAuto()
@@ -697,7 +746,10 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                                     .background(Volt)
                             )
                             Text(
-                                "Layanan terdeteksi otomatis: ${found.host}:${found.port}",
+                                "Layanan terdeteksi otomatis: ${found.host}:${found.port}" +
+                                    (discoveredConnect
+                                        ?.takeIf { sameHost(it.host, found.host) }
+                                        ?.let { " · port connect ${it.port}" } ?: ""),
                                 style = MaterialTheme.typography.bodySmall,
                                 fontWeight = FontWeight.Bold,
                                 color = Volt,
@@ -705,6 +757,17 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                             )
                         }
                     }
+                } else if (!pairManual && stalePairingPort != null) {
+                    Text(
+                        "Dialog pairing tertutup/port berubah — deteksi port " +
+                            "$stalePairingPort sudah basi dan tidak bisa dipakai. " +
+                            "Buka lagi dialog 'Sambungkan perangkat dengan kode' di HP " +
+                            "target dan tunggu deteksi segar, atau isi manual port " +
+                            "dari dialog baru.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error
+                    )
                 } else if (!pairManual) {
                     Text(
                         "Mencari layanan pairing... Buka dialog 'Sambungkan perangkat dengan kode' di Pengaturan HP target, atau isi manual.",
@@ -732,6 +795,15 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     shape = RoundedCornerShape(16.dp)
                 )
+
+                if (pairCodeWarning.isNotEmpty()) {
+                    Text(
+                        pairCodeWarning,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
 
                 TextButton(
                     onClick = { pairManual = !pairManual },
@@ -768,17 +840,37 @@ fun ConnectScreen(viewModel: AdbViewModel, showMessage: (String) -> Unit) {
                     )
                 }
 
+                // Target dipilih logika murni (v1.4.10): deteksi segar
+                // selalu menang atas field lama; port basi (layanan
+                // hilang) mematikan tombol sampai deteksi segar atau
+                // port manual diganti port dialog baru.
+                val pairTarget = choosePairingTarget(
+                    found, host, pairPort.toIntOrNull(), pairManual
+                )
+                val pairPortStale = isStalePairingPort(pairTarget?.port, stalePairingPort)
+                if (pairManual && pairPortStale) {
+                    Text(
+                        "Port $stalePairingPort sudah basi (dialog pairing tertutup/" +
+                            "berubah). Ganti dengan port dari dialog yang sekarang " +
+                            "terbuka di HP target.",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
                 Button(
                     onClick = {
-                        val port = pairPort.toIntOrNull()
-                        val targetHost = if (pairManual) host.trim() else found?.host ?: host
-                        if (port != null && pairCode.length == 6 && targetHost.isNotEmpty()) {
-                            viewModel.pair(targetHost, port, pairCode)
+                        val target = pairTarget
+                        if (target != null && pairCode.length == 6 && !pairPortStale) {
+                            viewModel.pair(
+                                target.host, target.port, pairCode,
+                                fromDiscovery = target.fromDiscovery
+                            )
                         }
                     },
-                    enabled = !busy && pairCode.length == 6 && pairPort.isNotEmpty() &&
-                        pairHostValid && (!pairManual || host.isNotBlank()) &&
-                        (pairManual || found != null),
+                    enabled = !busy && pairCode.length == 6 && pairTarget != null &&
+                        !pairPortStale && pairHostValid &&
+                        (!pairManual || host.isNotBlank()),
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(20.dp),
                     colors = ButtonDefaults.buttonColors(

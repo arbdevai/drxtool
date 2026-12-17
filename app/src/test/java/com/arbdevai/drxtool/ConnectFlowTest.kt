@@ -1,9 +1,16 @@
 package com.arbdevai.drxtool
 
 import com.arbdevai.drxtool.adb.DiscoveredConnect
+import com.arbdevai.drxtool.adb.DiscoveredPairing
 import com.arbdevai.drxtool.adb.FailureAction
 import com.arbdevai.drxtool.adb.PairFollowUp
 import com.arbdevai.drxtool.adb.chainConnectFailedMessage
+import com.arbdevai.drxtool.adb.choosePairingTarget
+import com.arbdevai.drxtool.adb.connectRefusedMessage
+import com.arbdevai.drxtool.adb.isConnectionRefused
+import com.arbdevai.drxtool.adb.isStalePairingPort
+import com.arbdevai.drxtool.adb.pairingRefusedMessage
+import com.arbdevai.drxtool.adb.shouldTryLoopbackFallback
 import com.arbdevai.drxtool.adb.connectFailureGuidance
 import com.arbdevai.drxtool.adb.isLoopbackHost
 import com.arbdevai.drxtool.adb.pairFollowUp
@@ -157,5 +164,85 @@ class ConnectFlowTest {
         assertTrue(message.contains("192.168.1.2"))
         assertTrue(message.contains("35337"))
         assertTrue(message.contains("tidak perlu pairing ulang"))
+    }
+
+    // v1.4.10: bug port basi 2026-12-17 — discovery menemukan port
+    // pairing 35971/35403/42847 tetapi tombol Pair tetap menembak
+    // 36235 dari field lama dan ECONNREFUSED tiga kali.
+
+    @Test
+    fun freshDiscoveryWinsOverStaleManualPort() {
+        val target = choosePairingTarget(
+            DiscoveredPairing("192.168.1.5", 42847),
+            manualHost = "192.168.1.5",
+            manualPort = 36235
+        )
+        assertEquals("192.168.1.5", target?.host)
+        assertEquals(42847, target?.port)
+        assertTrue(target?.fromDiscovery == true)
+    }
+
+    @Test
+    fun manualUsedOnlyWhenDiscoveryEmptyOrExplicit() {
+        val noDiscovery = choosePairingTarget(null, "192.168.1.5", 41231)
+        assertEquals(41231, noDiscovery?.port)
+        assertFalse(noDiscovery?.fromDiscovery == true)
+        val explicit = choosePairingTarget(
+            DiscoveredPairing("192.168.1.5", 42847),
+            "192.168.1.9", 40000, useManual = true
+        )
+        assertEquals("192.168.1.9", explicit?.host)
+        assertEquals(40000, explicit?.port)
+        assertNull(choosePairingTarget(null, "", null))
+        assertNull(choosePairingTarget(null, "192.168.1.5", 0))
+    }
+
+    @Test
+    fun stalePortMarkedAfterServiceLost() {
+        assertTrue(isStalePairingPort(36235, 36235))
+        assertFalse(isStalePairingPort(42847, 36235))
+        assertFalse(isStalePairingPort(36235, null))
+        assertFalse(isStalePairingPort(null, 36235))
+    }
+
+    @Test
+    fun connectPortFromOtherHostNeverUsed() {
+        val port = resolveConnectPort(
+            "192.168.1.5",
+            DiscoveredConnect("192.168.1.9", 35263),
+            SavedConnect(connectHost = "192.168.1.5", connectPort = 0)
+        )
+        assertNull(port)
+    }
+
+    @Test
+    fun loopbackFallbackOnlyForOwnPhone() {
+        val local = listOf("192.168.1.2")
+        // HP sendiri lewat IP WiFi: fallback masuk akal.
+        assertTrue(shouldTryLoopbackFallback("192.168.1.2", local))
+        // HP orang lain: jangan pernah fallback ke 127.0.0.1.
+        assertFalse(shouldTryLoopbackFallback("192.168.1.5", local))
+        assertFalse(shouldTryLoopbackFallback("127.0.0.1", local))
+        assertFalse(shouldTryLoopbackFallback("", local))
+    }
+
+    @Test
+    fun refusedErrorsTranslatedToGuidance() {
+        assertTrue(isConnectionRefused("failed to connect: ECONNREFUSED (Connection refused)"))
+        assertTrue(isConnectionRefused("Connection refused"))
+        assertFalse(isConnectionRefused("Pairing gagal: Timeout"))
+        val pairMsg = pairingRefusedMessage("192.168.1.5", 36235)
+        assertTrue(pairMsg.contains("ditolak"))
+        assertTrue(pairMsg.contains("dialog pairing"))
+        assertEquals(
+            FailureAction.REQUEST_NEW_CODE,
+            connectFailureGuidance(pairMsg).action
+        )
+        val connectMsg = connectRefusedMessage("192.168.1.5", 35263)
+        assertTrue(connectMsg.contains("port connect"))
+        assertEquals(
+            FailureAction.GO_MANUAL_CONNECT,
+            connectFailureGuidance(connectMsg).action
+        )
     }
 }

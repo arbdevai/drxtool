@@ -39,7 +39,13 @@ class PairingNotificationReceiver : BroadcastReceiver() {
                         val adb = DrxContainer.adb
                         var pairedHost = host
                         var result = adb.pair(host, port, code)
-                        if (!result.success && host != "127.0.0.1") {
+                        // Fallback loopback hanya untuk HP ini sendiri;
+                        // untuk HP orang lain itu menembak HP sendiri
+                        // dengan port HP lain (v1.4.10).
+                        if (!result.success &&
+                            shouldTryLoopbackFallback(host, localIpv4Addresses())
+                        ) {
+                            DrxLogger.i("PairingNotif", "Pair ke IP sendiri gagal, coba loopback 127.0.0.1:$port")
                             result = adb.pair("127.0.0.1", port, code)
                             if (result.success) pairedHost = "127.0.0.1"
                         }

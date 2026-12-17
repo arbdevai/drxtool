@@ -17,7 +17,9 @@ import com.arbdevai.drxtool.adb.PairingDiscovery
 import com.arbdevai.drxtool.adb.PairingNotificationManager
 import com.arbdevai.drxtool.adb.chainConnectFailedMessage
 import com.arbdevai.drxtool.adb.pairFollowUp
+import com.arbdevai.drxtool.adb.localIpv4Addresses
 import com.arbdevai.drxtool.adb.resolveConnectPort
+import com.arbdevai.drxtool.adb.shouldTryLoopbackFallback
 import com.arbdevai.drxtool.data.ConnectPrefs
 import com.arbdevai.drxtool.data.SavedConnect
 import kotlinx.coroutines.flow.Flow
@@ -59,12 +61,19 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
     init {
         viewModelScope.launch {
             discoveredPairing.collect { found ->
-                if (found != null && status.value != AdbStatus.Connected) {
+                if (status.value == AdbStatus.Connected) return@collect
+                if (found != null) {
                     PairingNotificationManager.showServiceFound(
                         getApplication(),
                         found.host,
                         found.port
                     )
+                } else {
+                    // Layanan hilang = dialog tertutup/port berubah:
+                    // notifikasi berisi port basi harus ditarik supaya
+                    // kode tidak dikirim ke port yang sudah mati
+                    // (v1.4.10), kembali ke keadaan mencari.
+                    PairingNotificationManager.showSearching(getApplication())
                 }
             }
         }
@@ -119,9 +128,10 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** Pair lalu sambung — SATU ketukan untuk loopback MAUPUN HP lain
-     *  (v1.4.8). Kalau pairing ke host hasil discovery gagal, coba
-     *  sekali lagi ke 127.0.0.1 sebelum menyerah (adbd tidak selalu
-     *  menerima loopback, dan sebaliknya). Langkah setelah pairing
+     *  (v1.4.8). Kalau pairing ke IP HP ini sendiri gagal, coba sekali
+     *  lagi ke 127.0.0.1 sebelum menyerah (adbd tidak selalu menerima
+     *  loopback, dan sebaliknya) — fallback itu TIDAK dipakai untuk HP
+     *  orang lain (v1.4.10). Langkah setelah pairing
      *  ditentukan dari host yang BERHASIL di-pair: perangkat ini
      *  langsung auto-connect; perangkat lain dirantai ke connect
      *  otomatis dengan port connect dari discovery layanan connect
@@ -130,13 +140,26 @@ class AdbViewModel(application: Application) : AndroidViewModel(application) {
      *  padahal pairing sudah sukses, JANGAN pairing ulang — hanya
      *  connect yang gagal, dan kartu panduan + Bagian 2 tetap jadi
      *  fallback (port bisa dibetulkan manual). */
-    fun pair(host: String, port: Int, code: String) {
+    fun pair(host: String, port: Int, code: String, fromDiscovery: Boolean = false) {
         viewModelScope.launch {
             _busy.value = true
-            DrxLogger.i("ADB", "Pair ditekan: $host:$port")
+            // Sumber port dicatat supaya log berikutnya langsung
+            // membuktikan tombol memakai deteksi segar atau manual
+            // (v1.4.10, pelajaran log port basi 2026-12-17). Kode 6
+            // digit tidak pernah dicatat.
+            DrxLogger.i(
+                "ADB",
+                "Pair ditekan: $host:$port " +
+                    if (fromDiscovery) "(deteksi otomatis)" else "(isi manual)"
+            )
             var pairedHost = host.trim()
             var result = adb.pair(host, port, code)
-            if (!result.success && host != "127.0.0.1") {
+            // Fallback loopback HANYA untuk HP ini sendiri (host = IP
+            // WiFi HP ini). Untuk HP orang lain fallback itu menembak
+            // HP sendiri dengan port HP lain — pasti refused dan
+            // menggandakan error (v1.4.10).
+            if (!result.success && shouldTryLoopbackFallback(host, localIpv4Addresses())) {
+                DrxLogger.i("ADB", "Pair ke IP sendiri gagal, coba loopback 127.0.0.1:$port")
                 _lastResult.value = "Pair ke $host gagal, coba 127.0.0.1..."
                 result = adb.pair("127.0.0.1", port, code)
                 if (result.success) pairedHost = "127.0.0.1"

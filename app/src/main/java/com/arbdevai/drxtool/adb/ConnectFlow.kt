@@ -91,7 +91,7 @@ internal fun connectFailureGuidance(message: String): FailureGuidance {
                 actionLabel = "Periksa sambung manual"
             )
         }
-        "refused" in lower -> if (isPairing) {
+        "refused" in lower || "ditolak" in lower -> if (isPairing) {
             FailureGuidance(
                 title = "Port pairing tidak bisa dijangkau",
                 body = "Dialog pairing di HP target mungkin sudah tertutup (port pairing ikut mati) atau IP/port salah. Buka dialog pairing baru di HP target, lalu masukkan port dan kode yang baru.",
@@ -168,3 +168,99 @@ internal fun resolveConnectPort(
 internal fun chainConnectFailedMessage(host: String, port: Int): String =
     "Pairing ke $host sukses, tapi connect ke $host:$port gagal. " +
         "Perbaiki port connect di bawah — tidak perlu pairing ulang."
+
+/** Target pairing yang akan dipakai tombol "Pair & Sambung". */
+internal data class PairingTarget(
+    val host: String,
+    val port: Int,
+    val fromDiscovery: Boolean
+)
+
+/**
+ * Pilih target pairing (v1.4.10): hasil discovery segar SELALU menang
+ * atas field manual lama. Port pairing bersifat ephemeral — ganti tiap
+ * dialog "Pair device with pairing code" dibuka ulang — jadi ketikan /
+ * simpanan lama tidak boleh mengalahkan deteksi terbaru.
+ *
+ * Kejadian nyata 2026-12-17 (log user, HP tamu 192.168.1.5): discovery
+ * menemukan port pairing 35971 lalu 35403 lalu 42847, tetapi tombol
+ * Pair tetap memakai 36235 dari field lama (prefill tersimpan yang
+ * tidak pernah ditimpa discovery) dan ECONNREFUSED tiga kali. Akar
+ * bug-nya aturan "prefill tidak menimpa ketikan user" untuk port
+ * ephemeral. Manual hanya dipakai bila user secara eksplisit memilih
+ * mode isi manual, atau discovery belum menemukan apa-apa.
+ */
+internal fun choosePairingTarget(
+    discovered: DiscoveredPairing?,
+    manualHost: String,
+    manualPort: Int?,
+    useManual: Boolean = false
+): PairingTarget? {
+    if (!useManual && discovered != null && discovered.port > 0) {
+        return PairingTarget(discovered.host, discovered.port, true)
+    }
+    val host = manualHost.trim()
+    if (host.isNotEmpty() && manualPort != null && manualPort > 0) {
+        return PairingTarget(host, manualPort, false)
+    }
+    if (discovered != null && discovered.port > 0) {
+        return PairingTarget(discovered.host, discovered.port, true)
+    }
+    return null
+}
+
+/** True bila port yang akan dipakai sama dengan port deteksi yang
+ *  layanannya sudah hilang (dialog ditutup/port ganti) — port basi itu
+ *  tidak boleh dicoba lagi sampai ada deteksi segar atau user mengganti
+ *  field-nya dengan port dari dialog baru. */
+internal fun isStalePairingPort(port: Int?, stalePort: Int?): Boolean =
+    port != null && stalePort != null && port == stalePort
+
+/** True bila pesan error jaringan berarti koneksi ditolak target
+ *  (ECONNREFUSED) — diterjemahkan ke bahasa manusia + langkah
+ *  berikutnya, bukan ditampilkan mentah saja. */
+internal fun isConnectionRefused(message: String): Boolean {
+    val lower = message.lowercase()
+    return "econnrefused" in lower || "connection refused" in lower
+}
+
+/** Pesan manusia saat pairing ditolak target (ECONNREFUSED). */
+internal fun pairingRefusedMessage(host: String, port: Int): String =
+    "Pairing ditolak HP target ($host:$port): dialog pairing kemungkinan " +
+        "sudah tertutup atau port-nya berubah. Buka lagi dialog pairing di " +
+        "HP target, tunggu deteksi segar, lalu ketik kode barunya."
+
+/** Pesan manusia saat connect ditolak target (ECONNREFUSED). */
+internal fun connectRefusedMessage(host: String, port: Int): String =
+    "Connect ditolak HP target ($host:$port): Wireless debugging mungkin " +
+        "mati atau port connect berubah. Cocokkan port connect di halaman " +
+        "Wireless debugging HP target (bukan port pairing), lalu coba sambung lagi."
+
+/**
+ * Fallback loopback sesudah pairing gagal HANYA masuk akal untuk HP
+ * ini sendiri: layanan pairing HP sendiri terdeteksi lewat IP WiFi-nya,
+ * tetapi adbd kadang hanya menerima lewat 127.0.0.1 (dan sebaliknya).
+ * Untuk HP orang lain fallback itu menembak HP sendiri dengan port HP
+ * lain — pasti ECONNREFUSED dan menggandakan error yang membingungkan
+ * (kejadian 2026-12-17: fallback 127.0.0.1:36235 ikut refused).
+ */
+internal fun shouldTryLoopbackFallback(
+    host: String,
+    localAddresses: Collection<String>
+): Boolean {
+    val h = host.trim()
+    if (h.isEmpty() || isLoopbackHost(h)) return false
+    return localAddresses.any { sameHost(it, h) }
+}
+
+/** Alamat IPv4 HP ini sendiri di semua antarmuka jaringan — dipakai
+ *  membedakan "pairing HP sendiri lewat IP WiFi" dari HP orang lain. */
+internal fun localIpv4Addresses(): List<String> = try {
+    java.net.NetworkInterface.getNetworkInterfaces().toList()
+        .filter { it.isUp && !it.isLoopback }
+        .flatMap { it.inetAddresses.toList() }
+        .filterIsInstance<java.net.Inet4Address>()
+        .mapNotNull { it.hostAddress }
+} catch (_: Exception) {
+    emptyList()
+}
