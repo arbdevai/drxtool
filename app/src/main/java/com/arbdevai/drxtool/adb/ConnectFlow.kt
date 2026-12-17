@@ -74,7 +74,10 @@ internal data class FailureGuidance(
  *  "Pairing gagal..." vs "Connect ... gagal"). */
 internal fun connectFailureGuidance(message: String): FailureGuidance {
     val lower = message.lowercase()
-    val isPairing = "pair" in lower
+    // Bukan sekadar mengandung kata "pair": pesan connect yang
+    // diterjemahkan menyebut "(bukan port pairing)" dan dulu salah
+    // diklasifikasikan sebagai kegagalan pairing (tes CI v1.4.10).
+    val isPairing = lower.startsWith("pairing") || "pairing gagal" in lower
     return when {
         "timed out" in lower || "timeout" in lower -> if (isPairing) {
             FailureGuidance(
